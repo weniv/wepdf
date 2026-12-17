@@ -21,6 +21,7 @@
     "web:start": "node web/server/server.mjs",
     "web:privacy": "node scripts/web-privacy.mjs",
     "web:check": "node scripts/web-check.mjs",
+    "web:old-address": "node scripts/web-old-address.mjs",
     "check:claude-code": "node scripts/claude-code-check.mjs",
     "check:ai": "node scripts/ai-connection-check.mjs"
   },

@@ -6,7 +6,8 @@ import { createMenuBar } from "./menu.js";
 import { fileRevision } from "../shared/fileSafety.js";
 import { downloadItems } from "./family.js";
 import { alertDialog, askDialog, toast } from "./dialogs.js";
-import { clearRecent, getRecent, getSetting, recentFiles, rememberRecent, removeRecent, setSetting } from "../shared/store.js";
+import { carryFromFormer } from "../shared/carry.js";
+import { clearRecent, getRecent, getSetting, putCarriedStamps, recentFiles, rememberRecent, removeRecent, setSetting } from "../shared/store.js";
 import { canPickHandles, isImageFile, isPdfFile, looksLikePdf, MAX_IMAGE_BYTES, pickFiles, readBytes } from "../shared/files.js";
 import { isMac, MOD, shortcutOf, TAB_KEYS } from "../shared/keys.js";
 import "./host.css";
@@ -569,43 +570,23 @@ window.addEventListener("beforeunload", (event) => {
   event.returnValue = "";
 });
 
-createTab();
-
 /**
- * 예전 이름(wenote PDF)의 주소로 들어오면 새 주소를 알린다. 브라우저 저장소(최근 파일 등)는 주소마다 따로라서
- * 예전 주소를 곧바로 넘기지 않고 한동안 그대로 열어 둔다 (web/docker-compose.yml). 넘어가기 전에 저장할 수 있게 한 창에서 한 번만 묻는다.
+ * 예전 이름(wenote PDF)의 주소는 새 주소로 넘어온다 (web/docker-compose.yml). 새 주소를 처음 열 때 예전 주소에 남은 도장·설정을 옮겨 온다.
+ * 첫 탭이 옮긴 설정으로 뜨게 잠깐만 기다리고, 늦으면 먼저 연 뒤 옮긴다.
  */
-const FORMER_HOSTS = ["wenote-pdf.weniv.co.kr"];
-const NEW_ORIGIN = "https://wepdf.weniv.co.kr";
-const offerNewAddress = async () => {
-  if (!FORMER_HOSTS.includes(location.hostname)) return;
-  try {
-    if (sessionStorage.getItem("wepdf-moved-asked")) return;
-    sessionStorage.setItem("wepdf-moved-asked", "1");
-  } catch {
-    // 저장소를 못 쓰면 매번 묻는다
-  }
-  const answer = await askDialog({
-    message: "wenote PDF가 wepdf로 이름을 바꿨어요.",
-    detail:
-      `새 주소: ${NEW_ORIGIN}\n\n` +
-      "최근 파일 목록과 넣어 둔 도장은 이 브라우저의 예전 주소에 남아 있어서 새 주소로 옮겨지지 않아요. " +
-      "고치던 파일이 있으면 먼저 저장한 뒤 새 주소로 가 주세요. 파일은 그대로 열 수 있어요.",
-    buttons: [
-      { id: "go", label: "새 주소로 가기", primary: true },
-      { id: "later", label: "나중에" },
-    ],
-    cancelId: "later",
-  });
-  if (answer !== "go") return focusActive();
-  if (tabs.some((tab) => tab.dirty)) {
-    await alertDialog({ message: "저장하지 않은 파일이 있어요.", detail: "파일을 저장한 뒤 이 창을 새로 고치면 다시 물어요." });
-    try { sessionStorage.removeItem("wepdf-moved-asked"); } catch { /* 그대로 */ }
-    return;
-  }
-  location.href = NEW_ORIGIN + location.pathname + location.search;
-};
-offerNewAddress().catch(() => {});
+const carrying = carryFromFormer(putCarriedStamps).catch((error) => {
+  console.warn("[wepdf] 예전 주소에서 옮기지 못했어요.", error);
+  return null;
+});
+await Promise.race([carrying, new Promise((resolve) => setTimeout(resolve, 2500))]);
+createTab();
+carrying.then((carried) => {
+  if (!carried || (!carried.stamps && !carried.recent)) return null;
+  const details = [];
+  if (carried.stamps) details.push("예전 주소에 넣어 둔 도장은 옮겨 왔어요.");
+  if (carried.recent) details.push("최근 파일 목록은 브라우저가 주소끼리 옮겨 주지 않아서 비어 있어요. 파일은 그대로 있으니 다시 열면 목록에 남아요.");
+  return alertDialog({ message: "wenote PDF가 wepdf로 이름을 바꿨어요.", detail: details.join("\n\n") }).then(focusActive);
+}).catch(() => {});
 
 // 탭 줄은 데스크톱과 같은 코드다. window.wenotePdfTabs를 둔 뒤에 읽는다 (import는 이 파일보다 먼저 돌기 때문)
 import("../../../desktop/renderer/tabs/tabs.js");

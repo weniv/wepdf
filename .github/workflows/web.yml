@@ -47,3 +47,4 @@ jobs:
       - run: npx playwright-core install --with-deps chromium firefox webkit
       - run: npm run web:check
       - run: node scripts/web-privacy.mjs
+      - run: npm run web:old-address

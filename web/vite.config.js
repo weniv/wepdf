@@ -89,6 +89,7 @@ export default defineConfig({
       input: {
         index: path.join(root, "web/client/index.html"),
         doc: path.join(root, "web/client/doc.html"),
+        carry: path.join(root, "web/client/carry.html"),
       },
     },
   },

@@ -112,6 +112,8 @@ const relay = http.createServer((req, res) => {
 });
 await new Promise((resolve) => relay.listen(PORT, "127.0.0.1", resolve));
 
+/** 처음 열 때 예전 주소의 도장을 옮기는 화면 (배포한 새 주소에서만 부른다, web/client/shared/carry.js) */
+const CARRY_PATH = /^https:\/\/wenote-pdf\.weniv\.co\.kr\/(?:carry\.html|assets\/[^/?#]+)$/;
 const STATIC_PATH = /^\/(?:|index\.html|doc\.html|favicon\.ico|LICENSE\.txt|THIRD-PARTY-NOTICES\.txt|assets\/[^/]+|app-fonts\/[A-Za-z0-9._-]+\.ttf|pdfjs\/[A-Za-z0-9._/-]+)$/;
 
 /** 모은 요청이 (a)·(b)를 지키는지 */
@@ -133,6 +135,8 @@ const checkRequests = (label, browserLog) => {
     } else if (entry.url === ANALYTICS && entry.method === "POST") {
       const body = JSON.parse(entry.body?.toString("utf8") || "{}");
       if (JSON.stringify(Object.keys(body)) !== '["url"]' || body.url !== new URL(body.url).origin + new URL(body.url).pathname) problems.push(`애널리틱스 본문이 주소뿐이 아님: ${entry.body}`);
+    } else if (BASE && entry.method === "GET" && CARRY_PATH.test(entry.url)) {
+      if (entry.body?.length) problems.push(`도장 옮기기 요청에 본문이 있음 ${entry.url}`);
     } else problems.push(`다른 곳으로 가는 요청 ${entry.method} ${entry.url}`);
     const leak = findForbidden(entry.body) || findForbidden(Buffer.from(decodeURIComponent(entry.url)));
     if (leak) problems.push(`(브라우저 기록) ${entry.method} ${entry.url}: ${leak}`);

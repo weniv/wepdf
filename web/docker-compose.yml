@@ -24,15 +24,9 @@ services:
       - traefik.http.routers.wepdf.tls=true
       - traefik.http.routers.wepdf.tls.certresolver=myresolver
       - traefik.http.services.wepdf.loadbalancer.server.port=8080
-      # 옛 이름 wenote PDF의 주소(wenote-pdf.weniv.co.kr)는 한동안 그대로 연다: 최근 파일 등이 브라우저의 그 주소에 남아 있어 곧바로 넘기면
-      # 사용자가 꺼내지 못한다. 화면이 새 주소를 알리고(web/client/host/main.js offerNewAddress), 옮겨 간 뒤 아래 wepdf-old로 넘긴다.
-      - traefik.http.routers.wepdf-former.rule=Host(`wenote-pdf.weniv.co.kr`)
-      - traefik.http.routers.wepdf-former.entrypoints=websecure
-      - traefik.http.routers.wepdf-former.tls=true
-      - traefik.http.routers.wepdf-former.tls.certresolver=myresolver
-      - traefik.http.routers.wepdf-former.service=wepdf
-      # 그 전의 주소(wenote-pdf.wenivops.co.kr)로 오면 같은 경로의 새 주소로 영구 이동(301)한다
-      - traefik.http.routers.wepdf-old.rule=Host(`wenote-pdf.wenivops.co.kr`)
+      # 예전 주소(wenote-pdf.weniv.co.kr, 그 전의 wenote-pdf.wenivops.co.kr)로 오면 같은 경로의 새 주소로 영구 이동(301)한다
+      - traefik.http.routers.wepdf-old.rule=Host(`wenote-pdf.weniv.co.kr`) || Host(`wenote-pdf.wenivops.co.kr`)
+      - traefik.http.routers.wepdf-old.priority=100
       - traefik.http.routers.wepdf-old.entrypoints=websecure
       - traefik.http.routers.wepdf-old.tls=true
       - traefik.http.routers.wepdf-old.tls.certresolver=myresolver
@@ -41,6 +35,14 @@ services:
       - traefik.http.middlewares.wepdf-moved.redirectregex.regex=^https?://[^/]+(.*)
       - traefik.http.middlewares.wepdf-moved.redirectregex.replacement=https://${WEPDF_HOST:-wepdf.weniv.co.kr}$${1}
       - traefik.http.middlewares.wepdf-moved.redirectregex.permanent=true
+      # 예전 주소의 브라우저 저장소에 남은 도장·설정을 새 주소가 옮겨 올 수 있게, 그 화면과 화면 파일만 예전 주소에서 그대로 내준다
+      # (web/client/shared/carry.js). 다른 경로보다 먼저 보게 priority를 높인다.
+      - traefik.http.routers.wepdf-carry.rule=Host(`wenote-pdf.weniv.co.kr`) && (Path(`/carry.html`) || PathPrefix(`/assets/`))
+      - traefik.http.routers.wepdf-carry.priority=200
+      - traefik.http.routers.wepdf-carry.entrypoints=websecure
+      - traefik.http.routers.wepdf-carry.tls=true
+      - traefik.http.routers.wepdf-carry.tls.certresolver=myresolver
+      - traefik.http.routers.wepdf-carry.service=wepdf
     # Traefik 없이 서버 포트로 바로 열려면 아래를 켠다 (그때는 https가 아니라서 Chrome·Edge의 "그 자리에 저장"이 꺼지고 내려받기로 저장한다)
     # ports:
     #   - "8095:8080"

@@ -21,7 +21,9 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf
 
 // 화면은 이 서버의 파일만 읽는다 (vite.config.js의 데스크톱 CSP와 같고, 탭 화면(iframe)·인쇄 틀과 위니브 애널리틱스 수집 서버만 더했다).
 // connect-src: 이 서버의 정적 파일(글꼴·wasm·pdf.js 자료)과 애널리틱스 페이지뷰(주소만 보낸다)뿐이다
-const CONTENT_SECURITY_POLICY = [
+const FORMER_ORIGIN = "https://wenote-pdf.weniv.co.kr";
+const NEW_ORIGIN = "https://wepdf.weniv.co.kr";
+const contentSecurityPolicy = ({ carry = false } = {}) => [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self' blob:",
@@ -29,8 +31,9 @@ const CONTENT_SECURITY_POLICY = [
   "img-src 'self' data: blob:",
   "font-src 'self' data: blob:",
   "connect-src 'self' https://dev.wenivops.co.kr",
-  "frame-src 'self' blob:",
-  "frame-ancestors 'self'",
+  // 예전 주소에 남은 도장·설정을 옮기는 화면(carry.html)만 새 주소의 틀 안에 띄운다 (web/client/shared/carry.js)
+  `frame-src 'self' blob: ${FORMER_ORIGIN}`,
+  carry ? `frame-ancestors ${NEW_ORIGIN}` : "frame-ancestors 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'none'",
@@ -94,7 +97,7 @@ const sendFile = async (req, res, file, { immutable = false } = {}) => {
     "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
     Vary: "Accept-Encoding",
   };
-  if (entry.type.startsWith("text/html")) headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY;
+  if (entry.type.startsWith("text/html")) headers["Content-Security-Policy"] = contentSecurityPolicy({ carry: path.basename(file) === "carry.html" });
   if (req.headers["if-none-match"] === entry.etag) {
     res.writeHead(304, headers);
     res.end();

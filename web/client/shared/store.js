@@ -7,6 +7,7 @@ const DB_VERSION = 1;
 const MAX_STAMPS = 40;
 const MAX_STAMP_BYTES = 20 * 1024 * 1024;
 const MAX_RECENT = 10;
+const SAMPLE_NAME = "견본 도장";
 
 let opening = null;
 const openDb = () => {
@@ -95,7 +96,7 @@ const seedStamps = async () => {
   if (seeded) return;
   try {
     const response = await fetch(sampleStampUrl);
-    if (response.ok) await addStampEntry({ name: "견본 도장", bytes: new Uint8Array(await response.arrayBuffer()) });
+    if (response.ok) await addStampEntry({ name: SAMPLE_NAME, bytes: new Uint8Array(await response.arrayBuffer()) });
   } catch (error) {
     console.error("[wepdf] 견본 도장을 넣지 못했어요.", error);
   }
@@ -117,6 +118,36 @@ export const stamps = {
     }
   },
   remove: (id) => run("stamps", "readwrite", (store) => store.delete(id)),
+};
+
+// ── 예전 주소에서 옮기기 (shared/carry.js) ──────────────────────────
+
+/** 예전 주소가 건네는 것 */
+export const storedForCarry = async () => {
+  const seeded = await run("meta", "readonly", (store) => done(store.get("stampsSeeded")));
+  return { stamps: await getAll("stamps"), seeded: seeded === true, recent: (await getAll("recent")).length };
+};
+
+/** 예전 주소의 도장을 넣는다. 이미 있는 것은 그대로 두고, 넘치면 예전 것 가운데 최근 것부터. 새로 넣은 수(견본 도장 빼고)를 돌려준다 */
+export const putCarriedStamps = async (list, seeded) => {
+  const have = await getAll("stamps");
+  const ids = new Set(have.map((entry) => entry.id));
+  const fresh = [];
+  for (const stamp of [...list].sort((x, y) => (Number(y?.added) || 0) - (Number(x?.added) || 0))) {
+    if (have.length + fresh.length >= MAX_STAMPS) break;
+    const bytes = stamp?.bytes;
+    if (!(bytes instanceof Uint8Array) || !stampType(bytes) || bytes.length > MAX_STAMP_BYTES) continue;
+    const id = `s${await hashOf(bytes)}`;
+    if (ids.has(id)) continue;
+    ids.add(id);
+    fresh.push({ id, name: String(stamp.name || "도장").slice(0, 80), bytes: bytes.slice(), added: Number(stamp.added) || Date.now() });
+  }
+  await run("stamps", "readwrite", (store) => {
+    for (const entry of fresh) store.put(entry);
+  });
+  // 예전 주소에서 견본 도장을 지웠으면 새 주소에도 다시 넣지 않는다
+  if (seeded) await run("meta", "readwrite", (store) => store.put(true, "stampsSeeded"));
+  return fresh.filter((entry) => entry.name !== SAMPLE_NAME).length;
 };
 
 // ── 최근 파일 (파일 접근 API로 연 파일만: 다시 열 수 있는 것) ─────────
