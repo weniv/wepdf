@@ -16,14 +16,8 @@ files:
   - desktop/main/**
   - desktop/pdf/**
   - desktop/mcp/**
-  - desktop/renderer/lib/docState.js
-  - desktop/renderer/lib/geometry.js
-  - desktop/renderer/lib/fontList.js
-  - desktop/renderer/lib/pageNumbers.js
-  # 저장 엔진·메인이 함께 쓰는 줄 나누기·가리기·저장 뒤 검사
-  - desktop/renderer/lib/textWrap.js
-  - desktop/renderer/lib/redactText.js
-  - desktop/renderer/lib/textAudit.js
+  # 저장 엔진·메인·AI 연결이 화면과 함께 쓰는 코드. 파일을 하나씩 적다가 빠뜨려 0.8.0~0.9.1의 AI 연결이 모두 실패했다 (tests/packaged-files.test.mjs가 본다)
+  - desktop/renderer/lib/**
   - desktop/fonts/**
   - desktop/samples/**
   - desktop/preload.cjs
