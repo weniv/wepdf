@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- wepdf 아이콘: 위니브 블루 바탕에 문서와 PDF 글자. wenote(M↓)와 같은 틀이다. icon.png는 이 파일로 만든다 -->
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#2E6FF2"/>
+  <path d="M300 220h300l150 150v434a40 40 0 0 1-40 40H300a40 40 0 0 1-40-40V260a40 40 0 0 1 40-40z" fill="#ffffff"/>
+  <path d="M600 220v110a40 40 0 0 0 40 40h110z" fill="#BFD3FB"/>
+  <g fill="none" stroke="#2E6FF2" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
+    <!-- P -->
+    <path d="M330 700V540h35a46 46 0 0 1 0 92h-35"/>
+    <!-- D -->
+    <path d="M465 700V540h25a80 80 0 0 1 0 160z"/>
+    <!-- F -->
+    <path d="M695 540h-73v160M622 615h58"/>
+  </g>
+</svg>

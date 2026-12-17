@@ -1,0 +1,82 @@
+# wepdf 설치 파일 만들기 (npm run dist:win / dist:mac)
+# Windows 설치 파일은 Windows에서, Mac dmg는 Mac에서 만든다.
+appId: kr.weniv.wenote.pdf
+productName: wepdf
+copyright: © WENIV
+directories:
+  output: release
+  buildResources: desktop/build
+# 화면은 dist-desktop에 하나로 묶여 있다. node_modules에서는 메인 프로세스가 쓰는 pdf-lib·글꼴 줄이기(subset-font)와
+# AI 연결(MCP 서버, desktop/mcp)이 쓰는 pdf.js(글자 읽기, legacy 판만)·HarfBuzz(글자 너비)·smol-toml(ChatGPT 설정)만 넣는다.
+# MCP 서버는 화면의 좌표·쪽 번호·글꼴 코드(renderer/lib)를 같이 쓴다.
+files:
+  - package.json
+  - LICENSE
+  - THIRD-PARTY-NOTICES.txt
+  - desktop/main/**
+  - desktop/pdf/**
+  - desktop/mcp/**
+  - desktop/renderer/lib/docState.js
+  - desktop/renderer/lib/geometry.js
+  - desktop/renderer/lib/fontList.js
+  - desktop/renderer/lib/pageNumbers.js
+  # 저장 엔진·메인이 함께 쓰는 줄 나누기·가리기·저장 뒤 검사
+  - desktop/renderer/lib/textWrap.js
+  - desktop/renderer/lib/redactText.js
+  - desktop/renderer/lib/textAudit.js
+  - desktop/fonts/**
+  - desktop/samples/**
+  - desktop/preload.cjs
+  - desktop/tabsPreload.cjs
+  - desktop/build/icon.png
+  - dist-desktop/**
+  # 화면 그리기용 pdf.js(build, web)와 Node에서 쪽을 그림으로 그리는 canvas는 쓰지 않는다
+  - "!node_modules/pdfjs-dist/{build,web,image_decoders,types,iccs}/**"
+  - "!node_modules/pdfjs-dist/**/*.{map,d.mts,d.ts}"
+  - "!node_modules/pdfjs-dist/legacy/{web,image_decoders}/**"
+  - "!node_modules/pdfjs-dist/legacy/build/*.min.mjs"
+  - "!node_modules/pdfjs-dist/legacy/build/pdf.sandbox.mjs"
+  - "!node_modules/@napi-rs/**"
+  # subset-font가 쓰는 fontverter의 시험용 글꼴(Roboto)은 앱에 필요 없다
+  - "!node_modules/fontverter/{test,testdata}/**"
+# AI 앱(Claude Desktop 등)이 실행 파일을 Node 모드로 띄워 돌리는 파일은 app.asar 밖에 둔다 (나머지는 app.asar 안에서 읽는다)
+asarUnpack:
+  - desktop/mcp/server.cjs
+npmRebuild: false
+# 자동 업데이트는 아직 쓰지 않는다
+publish: null
+fileAssociations:
+  - ext: pdf
+    name: PDF
+    description: PDF 문서
+    role: Editor
+
+win:
+  icon: desktop/build/icon.png
+  # 코드 서명(Azure Artifact Signing)은 여기 두지 않고 CI(.github/workflows/desktop.yml)가 Secret이 있을 때
+  # -c.win.azureSignOptions.*로 붙인다. 그래서 인증 정보가 없는 로컬 빌드는 서명 없이 만들어진다.
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  # 한글이 깨지지 않게 UTF-8 BOM을 붙인 사본을 쓴다 (scripts/installer-license.mjs가 LICENSE에서 만든다)
+  license: desktop/build/installer-license.txt
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: always
+  shortcutName: wepdf
+  artifactName: wepdf-${version}-windows-${arch}-setup.${ext}
+portable:
+  artifactName: wepdf-${version}-windows-${arch}-portable.${ext}
+
+mac:
+  icon: desktop/build/icon.png
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [universal]
+  hardenedRuntime: true
+dmg:
+  artifactName: wepdf-${version}-mac.${ext}

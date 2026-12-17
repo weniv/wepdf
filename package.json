@@ -1,0 +1,45 @@
+{
+  "name": "wepdf",
+  "private": true,
+  "version": "0.9.1",
+  "description": "PDF 편집기 — 원래 글자 고치기, 쪽 정리, 글 상자, 도장, AI 연결(Claude·Claude Code·ChatGPT)",
+  "author": "WENIV",
+  "license": "MIT",
+  "main": "desktop/main/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/prepare-pdfjs.mjs && node scripts/dev.mjs",
+    "build": "node scripts/prepare-pdfjs.mjs && node scripts/third-party-notices.mjs && node scripts/installer-license.mjs && vite build",
+    "start": "npm run build && electron .",
+    "test": "node --test tests/*.test.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "dist": "npm run build && electron-builder",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "web:dev": "node scripts/prepare-pdfjs.mjs && node web/scripts/dev.mjs",
+    "web:build": "node scripts/prepare-pdfjs.mjs && vite build --config web/vite.config.js",
+    "web:start": "node web/server/server.mjs",
+    "web:privacy": "node scripts/web-privacy.mjs",
+    "web:check": "node scripts/web-check.mjs",
+    "check:claude-code": "node scripts/claude-code-check.mjs",
+    "check:ai": "node scripts/ai-connection-check.mjs"
+  },
+  "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
+    "harfbuzzjs": "^1.6.3",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.4.299",
+    "smol-toml": "^1.9.0",
+    "subset-font": "^2.9.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "electron": "^44.10.2",
+    "electron-builder": "^26.15.3",
+    "playwright-core": "^1.64.0",
+    "pretendard": "^1.3.9",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "vite": "^6.4.4"
+  }
+}

@@ -1,0 +1,39 @@
+.print-preview {
+  position: fixed; inset: 0; width: 100vw; max-width: none; height: 100vh; max-height: none;
+  margin: 0; padding: 0; border: 0; color: #24262b; background: #e4e6ea;
+  font: 13px/1.5 "Pretendard", "Malgun Gothic", sans-serif;
+}
+.print-preview[open] { display: flex; flex-direction: column; }
+.print-preview::backdrop { background: #0006; }
+.print-preview-header, .print-preview-controls { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 18px; background: #fff; border-bottom: 1px solid #d9dbe0; }
+.print-preview-title { display: flex; flex: 1; align-items: baseline; gap: 12px; min-width: 0; }
+.print-preview-title strong { flex: none; font-size: 16px; }
+.print-preview-title span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.print-preview-actions { display: flex; gap: 8px; }
+.print-preview button, .print-preview input, .print-preview select { box-sizing: border-box; height: 32px; border: 1px solid #b6bac2; border-radius: 5px; padding: 0 10px; background: #fff; color: #24262b; font: inherit; }
+.print-preview button { cursor: pointer; }
+.print-preview button:hover { background: #f1f3f5; }
+.print-preview button.is-primary { background: #2e6ff2; border-color: #2e6ff2; color: #fff; }
+.print-preview :is(button,input,select):focus-visible { outline: 2px solid #2e6ff2; outline-offset: 2px; }
+.print-preview :disabled { cursor: wait; opacity: 0.5; }
+.print-preview input[type=number] { width: 72px; }
+.print-preview-range { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.print-preview-range input { width: 185px; }
+.print-preview-status { flex: none; margin: 0; padding: 6px 18px; min-height: 30px; background: #f5f7fa; }
+.print-preview-viewport { flex: 1; min-height: 0; overflow: auto; padding: 24px 32px; }
+.print-preview-sizing { position: relative; margin: 0 auto; }
+.print-preview-paper { position: absolute; top: 0; left: 0; overflow: hidden; background: #fff; transform-origin: 0 0; box-shadow: 0 2px 12px #0003; }
+.print-page { position: relative; overflow: hidden; background: #fff; box-sizing: border-box; }
+.print-preview-paper *, .print-output * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.print-output { display: none; }
+/* 출력 자원도 레이아웃을 계산하고 글꼴을 읽되, 화면에서는 보이지 않게 둔다. */
+body.wenote-printing > .print-output { display: block; position: fixed; left: -100000px; top: 0; }
+@media print {
+  html, body.wenote-printing { display: block !important; margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; background: #fff !important; }
+  body.wenote-printing > :not(.print-output) { display: none !important; }
+  body.wenote-printing > #root { display: none !important; }
+  body.wenote-printing > .print-output { display: block !important; position: static !important; }
+  .print-page { margin: 0 !important; padding: 0 !important; break-inside: avoid; }
+  .print-page:not(:last-child) { break-after: page; }
+  .print-preview::backdrop { display: none !important; }
+}

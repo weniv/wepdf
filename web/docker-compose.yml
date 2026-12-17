@@ -1,0 +1,50 @@
+# 웹판 올리기: web 폴더에서  docker compose up -d --build
+# 앞단의 Traefik(traefik-network, websecure, myresolver)이 https로 이어 준다. 주소는 .env의 WEPDF_HOST.
+# 프로젝트 이름을 박아 둔다. 없으면 폴더 이름(web)이 되어, 같은 web/ 폴더를 쓰는 다른 프로젝트(wenote 웹판)와 섞인다.
+name: wepdf
+services:
+  wepdf:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    image: wepdf-web:latest
+    container_name: wepdf
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+    # 정적 파일만 내준다 (PDF는 브라우저에서 다룬다)
+    mem_limit: 512m
+    networks:
+      - traefik-network
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-network
+      - traefik.http.routers.wepdf.rule=Host(`${WEPDF_HOST:-wepdf.weniv.co.kr}`)
+      - traefik.http.routers.wepdf.entrypoints=websecure
+      - traefik.http.routers.wepdf.tls=true
+      - traefik.http.routers.wepdf.tls.certresolver=myresolver
+      - traefik.http.services.wepdf.loadbalancer.server.port=8080
+      # 옛 이름 wenote PDF의 주소(wenote-pdf.weniv.co.kr)는 한동안 그대로 연다: 최근 파일 등이 브라우저의 그 주소에 남아 있어 곧바로 넘기면
+      # 사용자가 꺼내지 못한다. 화면이 새 주소를 알리고(web/client/host/main.js offerNewAddress), 옮겨 간 뒤 아래 wepdf-old로 넘긴다.
+      - traefik.http.routers.wepdf-former.rule=Host(`wenote-pdf.weniv.co.kr`)
+      - traefik.http.routers.wepdf-former.entrypoints=websecure
+      - traefik.http.routers.wepdf-former.tls=true
+      - traefik.http.routers.wepdf-former.tls.certresolver=myresolver
+      - traefik.http.routers.wepdf-former.service=wepdf
+      # 그 전의 주소(wenote-pdf.wenivops.co.kr)로 오면 같은 경로의 새 주소로 영구 이동(301)한다
+      - traefik.http.routers.wepdf-old.rule=Host(`wenote-pdf.wenivops.co.kr`)
+      - traefik.http.routers.wepdf-old.entrypoints=websecure
+      - traefik.http.routers.wepdf-old.tls=true
+      - traefik.http.routers.wepdf-old.tls.certresolver=myresolver
+      - traefik.http.routers.wepdf-old.middlewares=wepdf-moved
+      - traefik.http.routers.wepdf-old.service=wepdf
+      - traefik.http.middlewares.wepdf-moved.redirectregex.regex=^https?://[^/]+(.*)
+      - traefik.http.middlewares.wepdf-moved.redirectregex.replacement=https://${WEPDF_HOST:-wepdf.weniv.co.kr}$${1}
+      - traefik.http.middlewares.wepdf-moved.redirectregex.permanent=true
+    # Traefik 없이 서버 포트로 바로 열려면 아래를 켠다 (그때는 https가 아니라서 Chrome·Edge의 "그 자리에 저장"이 꺼지고 내려받기로 저장한다)
+    # ports:
+    #   - "8095:8080"
+
+networks:
+  traefik-network:
+    external: true

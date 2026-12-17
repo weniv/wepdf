@@ -1,0 +1,1654 @@
+/* wepdf 화면. 색·글꼴은 wenote와 같다 (editor/styles/theme.css) */
+:root {
+  --primary: #2e6ff2;
+  --primaryA11y: #2861d2;
+  --activation: #dee8ff;
+  --surface: #121314;
+  --grayLv1: #f3f5fa;
+  --grayLv2: #d9dbe0;
+  --grayLv3: #8d9299;
+  --grayLv3A11y: #6c7074;
+  --grayLv4: #47494d;
+  --desk: #e4e6ea;
+  --danger: #c92a2a;
+  --ui-font: "Pretendard", -apple-system, BlinkMacSystemFont, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--desk);
+  color: var(--surface);
+  font-family: var(--ui-font);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.app {
+  display: grid;
+  /* 넓은 쪽(가로로 돌린 쪽)이 있어도 창보다 넓어지지 않고 편집 화면 안에서 가로로 넘긴다 */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+.app-loading {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--grayLv3A11y);
+  font-size: 15px;
+}
+
+/* ── 도구 막대 ─────────────────────────────────────────────── */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--grayLv2);
+  background: #fff;
+  scrollbar-width: none;
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.toolbar-divider {
+  flex: none;
+  width: 1px;
+  height: 34px;
+  margin: 0 5px;
+  background: var(--grayLv2);
+}
+
+.toolbar-spacer {
+  flex: 1;
+}
+
+.tool-button {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 50px;
+  height: 46px;
+  padding: 3px 5px;
+  border-radius: 8px;
+  color: var(--grayLv4);
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.tool-button:hover:not(:disabled) {
+  background: var(--grayLv1);
+  color: var(--surface);
+}
+
+.tool-button.is-active {
+  background: var(--activation);
+  color: var(--primaryA11y);
+}
+
+.tool-label {
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  color: var(--grayLv4);
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--grayLv1);
+  color: var(--surface);
+}
+
+.zoom-select {
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 7px;
+  background: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 속성 막대 ─────────────────────────────────────────────── */
+.property-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 5px 14px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--grayLv2);
+  background: #fafbfc;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+
+.prop-title {
+  flex: none;
+  padding-right: 4px;
+  color: var(--surface);
+  font-weight: 600;
+}
+
+.prop-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.prop-label {
+  color: var(--grayLv3A11y);
+  font-size: 12px;
+}
+
+.prop-select {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.prop-segment {
+  display: flex;
+  flex: none;
+  gap: 1px;
+}
+
+.prop-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--grayLv4);
+  font-size: 14px;
+}
+
+.prop-toggle:hover {
+  background: var(--grayLv1);
+}
+
+.prop-toggle.is-active {
+  border-color: #b9cdfb;
+  background: var(--activation);
+  color: var(--primaryA11y);
+}
+
+.prop-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--grayLv4);
+}
+
+.prop-action:hover:not(:disabled) {
+  background: var(--grayLv1);
+  color: var(--surface);
+}
+
+.prop-action.is-danger:hover:not(:disabled) {
+  background: #fdecec;
+  color: var(--danger);
+}
+
+.prop-spacer {
+  flex: 1;
+}
+
+.prop-hint {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--grayLv3A11y);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.color-picker {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.swatch {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.swatch.is-active {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--primary);
+}
+
+.swatch-none {
+  background: #fff;
+}
+
+.swatch-none::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  right: 2px;
+  height: 1.5px;
+  background: var(--danger);
+  transform: rotate(-45deg);
+}
+
+.swatch-custom {
+  overflow: hidden;
+  background: conic-gradient(#e03131, #f59f00, #37b24d, #1c7ed6, #ae3ec9, #e03131);
+}
+
+.swatch-custom input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.number-field {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.number-field input {
+  height: 26px;
+  padding: 0 2px;
+  border: 0;
+  outline: none;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.number-unit {
+  padding-right: 2px;
+  color: var(--grayLv3A11y);
+  font-size: 11px;
+}
+
+.number-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 26px;
+  color: var(--grayLv3A11y);
+}
+
+.number-step:hover {
+  color: var(--surface);
+}
+
+/* ── 작업 화면 ─────────────────────────────────────────────── */
+.workspace {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.thumbs-panel {
+  position: relative;
+  flex: none;
+  width: 184px;
+  border-right: 1px solid var(--grayLv2);
+  background: #eceef2;
+}
+
+/* 옆 막대: 쪽 목록과 책갈피(있을 때만 탭을 보인다) */
+.side-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 184px;
+  min-height: 0;
+  border-right: 1px solid var(--grayLv2);
+  background: #eceef2;
+}
+
+.side-panel .thumbs-panel {
+  flex: 1;
+  width: auto;
+  min-height: 0;
+  border-right: 0;
+}
+
+.side-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 8px 0;
+}
+
+.side-tabs button {
+  flex: 1;
+  padding: 5px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--grayLv3A11y);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.side-tabs button.is-active {
+  border-bottom-color: #2e6ff2;
+  color: #121314;
+  font-weight: 600;
+}
+
+.outline {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 4px 24px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.outline ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.outline-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.outline-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--grayLv3A11y);
+  cursor: pointer;
+}
+
+.outline-title {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.outline-title:hover:not(:disabled) {
+  background: rgba(46, 111, 242, 0.1);
+}
+
+.outline-title:disabled {
+  color: var(--grayLv3A11y);
+  cursor: default;
+}
+
+.outline-empty {
+  padding: 12px;
+  color: var(--grayLv3A11y);
+}
+
+.thumbs {
+  position: relative;
+  height: 100%;
+  padding: 14px 0 24px;
+  overflow-y: auto;
+  outline: none;
+  user-select: none;
+}
+
+.thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin: 0 10px 12px;
+  padding: 8px 6px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.thumb:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.thumb.is-selected {
+  background: var(--activation);
+}
+
+.thumb-paper {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.thumb.is-current .thumb-paper {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+.thumb-items {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.thumb-number {
+  color: var(--grayLv3A11y);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.thumb.is-current .thumb-number {
+  color: var(--primaryA11y);
+  font-weight: 600;
+}
+
+/* 넣을 자리: 둥근 끝의 파란 막대 (wenote 블록 끌기와 같은 모양) */
+.drop-bar {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+  background: var(--primary);
+  pointer-events: none;
+}
+
+.thumb-ghost {
+  position: fixed;
+  z-index: 50;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  color: var(--surface);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.viewer-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.viewer {
+  flex: 1;
+  overflow: auto;
+  outline: none;
+  background: var(--desk);
+}
+
+/* Space를 누르고 있으면 손으로 끌어 넘긴다 (Viewer.jsx) */
+.viewer.can-pan,
+.viewer.can-pan * {
+  cursor: grab !important;
+}
+
+.viewer.can-pan:active,
+.viewer.can-pan:active * {
+  cursor: grabbing !important;
+}
+
+.viewer-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: max-content;
+  min-width: 100%;
+}
+
+.page {
+  position: relative;
+  flex: none;
+  isolation: isolate;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 6px 20px rgba(0, 0, 0, 0.06);
+}
+
+.page.is-loading {
+  background: #fff;
+}
+
+.page-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* 지운 쪽 그림이 준비될 때까지 지운 자리를 덮는 조각 */
+.erase-patch {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* ── 편집 층 ───────────────────────────────────────────────── */
+.overlay {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+}
+
+.overlay.tool-text {
+  cursor: text;
+}
+
+.overlay.tool-pen,
+.overlay.tool-highlight,
+.overlay.tool-cover,
+.overlay.tool-rect,
+.overlay.tool-ellipse,
+.overlay.tool-line,
+.overlay.tool-arrow,
+.overlay.tool-retype,
+.overlay.tool-image.has-image {
+  cursor: crosshair;
+}
+
+/* 메모(PDF 주석): 고르기 도구에서 올려 보면 내용이 보인다. 그림 없는 노트는 작은 노란 표시를 그린다 */
+.note-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.note-layer.is-active .pdf-note {
+  pointer-events: auto;
+  cursor: help;
+}
+
+.pdf-note {
+  position: absolute;
+}
+
+.note-layer.is-active .pdf-note:hover {
+  outline: 1.5px solid rgba(240, 160, 0, 0.8);
+}
+
+/* PDF 링크: 고르기 도구에서 누르면 따라간다 (바깥 주소는 묻고 연다) */
+.link-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.link-layer.is-active .pdf-link {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.pdf-link {
+  position: absolute;
+}
+
+.link-layer.is-active .pdf-link:hover {
+  outline: 1.5px solid rgba(46, 111, 242, 0.55);
+  background: rgba(46, 111, 242, 0.06);
+}
+
+.pdf-note.is-icon {
+  border: 1px solid #c99400;
+  border-radius: 2px;
+  background: #ffd84d;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+/* 끌어 감싼 PDF 글자 (Ctrl+C로 복사) */
+.text-pick {
+  position: absolute;
+  background: rgba(46, 111, 242, 0.22);
+  pointer-events: none;
+}
+
+/* ── 양식 칸 (AcroForm) ── 고르기 도구일 때만 누를 수 있다. 다른 도구는 칸을 지나 쪽에 바로 닿는다 */
+.form-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.form-field {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border-radius: 1px;
+}
+
+.form-layer.is-active .form-field {
+  pointer-events: auto;
+  cursor: text;
+  background: rgba(46, 111, 242, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(46, 111, 242, 0.28);
+}
+
+.form-layer.is-active .form-field.kind-checkbox,
+.form-layer.is-active .form-field.kind-radio,
+.form-layer.is-active .form-field.kind-choice {
+  cursor: pointer;
+}
+
+.form-layer.is-active .form-field:hover {
+  background: rgba(46, 111, 242, 0.14);
+}
+
+/* 꼭 채울 칸이 비어 있으면 붉은 테두리 */
+.form-layer.is-active .form-field.is-required {
+  box-shadow: inset 0 0 0 1px rgba(201, 42, 42, 0.55);
+}
+
+.form-layer.is-active .form-field.is-readonly {
+  cursor: not-allowed;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 바꾼 칸: 원래 칸 모양을 덮고 새 값을 보인다 (저장하면 PDF에 칸 모양을 새로 그린다) */
+.form-field.is-changed,
+.form-field.is-editing {
+  background: #fff;
+}
+
+.form-layer.is-active .form-field.is-changed {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgba(46, 111, 242, 0.45);
+}
+
+/* 체크·하나 고르기: 원래 칸 모양을 살린다 (흰 바탕으로 덮지 않는다) */
+.form-field.is-toggle.is-changed,
+.form-layer.is-active .form-field.is-toggle.is-changed {
+  background: rgba(46, 111, 242, 0.07);
+}
+
+.form-layer:not(.is-active) .form-field.is-toggle.is-changed {
+  background: transparent;
+  box-shadow: none;
+}
+
+.form-hide {
+  position: absolute;
+  inset: 18%;
+  background: #fff;
+}
+
+.form-hide.is-round {
+  border-radius: 50%;
+}
+
+.form-mark {
+  position: relative;
+}
+
+.form-value {
+  width: 100%;
+  padding: 0 2px;
+  overflow: hidden;
+  color: #000;
+  font-family: "WPDF Noto Sans KR", var(--ui-font);
+  line-height: 1.15;
+  white-space: pre;
+}
+
+.form-value.is-multiline {
+  align-self: flex-start;
+  padding-top: 2px;
+  white-space: pre-wrap;
+}
+
+.form-mark {
+  width: 100%;
+  color: #000;
+  font-family: var(--ui-font);
+  line-height: 1;
+  text-align: center;
+}
+
+.form-input {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0 2px;
+  border: 0;
+  outline: 1.5px solid var(--primary);
+  background: #fff;
+  color: #000;
+  font-family: "WPDF Noto Sans KR", var(--ui-font);
+  line-height: 1.15;
+  resize: none;
+  user-select: text;
+}
+
+textarea.form-input {
+  padding-top: 2px;
+}
+
+.item {
+  position: absolute;
+}
+
+.overlay.tool-select .item {
+  cursor: move;
+}
+
+.overlay:not(.tool-select) .item {
+  pointer-events: none;
+}
+
+.overlay.tool-text .item.is-text,
+.overlay.tool-retype .item.is-text {
+  pointer-events: auto;
+  cursor: text;
+}
+
+/* 가는 선·펜도 누르기 쉽게 누르는 자리를 넓힌다 (바깥 상자 .item.is-* 와 안쪽 내용 .item-* 는 이름을 나눠 쓴다) */
+.item.is-line::before,
+.item.is-ink::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.item-body {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+}
+
+.item-text {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  white-space: pre;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  font-synthesis: none;
+  font-feature-settings: "kern" 0, "liga" 0, "calt" 0;
+}
+
+.item-text-editor {
+  border: 0;
+  outline: none;
+  background: transparent;
+  resize: none;
+  overflow: hidden;
+  cursor: text;
+  /* 커서는 글자 색을 따른다 (wenote와 같다). 파란 바탕에서도 글자가 보이는 색이면 커서도 보인다 */
+  caret-color: currentColor;
+  user-select: text;
+}
+
+/* 흰 실선 위에 파란 점선: 어떤 바탕에서도 고치는 중인 상자가 보인다 */
+.item.is-editing {
+  outline: 1.5px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 3px;
+}
+
+.item.is-editing::after {
+  content: "";
+  position: absolute;
+  inset: -4.5px;
+  border: 1.5px dashed var(--primary);
+  pointer-events: none;
+}
+
+.item-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  background: transparent;
+}
+
+.item-missing {
+  width: 100%;
+  height: 100%;
+  background: repeating-linear-gradient(45deg, #f1f3f5 0 6px, #e9ecef 6px 12px);
+}
+
+.item-shape {
+  width: 100%;
+  height: 100%;
+}
+
+/* SVG는 크기를 주지 않으면 300×150으로 커져 옆의 것을 덮는다 */
+.item-ink {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.selection {
+  position: absolute;
+  outline: 1.5px solid var(--primary);
+  outline-offset: 2px;
+  pointer-events: none;
+}
+
+/* 파란 선 바깥의 흰 테 (파란 바탕에서도 고른 것이 보이게) */
+.selection::before {
+  content: "";
+  position: absolute;
+  inset: -4.5px;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+}
+
+.selection.is-line {
+  outline: 1px dashed var(--primary);
+}
+
+.selection.is-line::before {
+  display: none;
+}
+
+.handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border: 1.5px solid var(--primary);
+  border-radius: 2px;
+  background: #fff;
+  pointer-events: auto;
+}
+
+.handle-nw { top: -2px; left: -2px; cursor: nwse-resize; }
+.handle-n { top: -2px; left: 50%; cursor: ns-resize; }
+.handle-ne { top: -2px; left: calc(100% + 2px); cursor: nesw-resize; }
+.handle-e { top: 50%; left: calc(100% + 2px); cursor: ew-resize; }
+.handle-se { top: calc(100% + 2px); left: calc(100% + 2px); cursor: nwse-resize; }
+.handle-s { top: calc(100% + 2px); left: 50%; cursor: ns-resize; }
+.handle-sw { top: calc(100% + 2px); left: -2px; cursor: nesw-resize; }
+.handle-w { top: 50%; left: -2px; cursor: ew-resize; }
+
+/* 돌리기 손잡이: 위 가운데에서 조금 떨어진 동그라미. 끌면 90°씩, 누르면 오른쪽으로 90° */
+.handle-rotate {
+  top: -22px;
+  left: 50%;
+  border-radius: 50%;
+  cursor: grab;
+}
+
+.handle-rotate::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 3px;
+  width: 1.5px;
+  height: 11px;
+  background: var(--primary);
+}
+
+.handle-end {
+  z-index: 2;
+  border-radius: 50%;
+  cursor: move;
+}
+
+.marquee {
+  position: absolute;
+  border: 1px solid var(--primary);
+  background: rgba(46, 111, 242, 0.08);
+  pointer-events: none;
+}
+
+.marquee.is-place {
+  border-style: dashed;
+  background: transparent;
+}
+
+.find-hit {
+  position: absolute;
+  background: rgba(255, 196, 0, 0.35);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.find-hit.is-current {
+  background: rgba(255, 140, 0, 0.55);
+  outline: 2px solid #f08c00;
+}
+
+/* ── 찾기 막대 ─────────────────────────────────────────────── */
+.find-bar {
+  position: absolute;
+  top: 10px;
+  right: 24px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  color: var(--grayLv3A11y);
+}
+
+.find-bar {
+  flex-direction: column;
+  align-items: stretch;
+  padding-left: 4px;
+}
+
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.find-indent {
+  width: 26px;
+}
+
+.find-bar .button {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.find-bar input {
+  width: 200px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  outline: none;
+  color: var(--surface);
+}
+
+.find-count {
+  min-width: 56px;
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 아래 상태 줄 ──────────────────────────────────────────── */
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 28px;
+  padding: 0 12px;
+  border-top: 1px solid var(--grayLv2);
+  background: #fff;
+  color: var(--grayLv3A11y);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-page {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.page-input {
+  width: 42px;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 4px;
+  text-align: center;
+}
+
+.status-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-flag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #fff4e6;
+  color: #9a4a00;
+}
+
+.status-busy {
+  color: var(--primaryA11y);
+}
+
+.status-state.is-dirty {
+  color: var(--primaryA11y);
+}
+
+/* ── 떠 있는 것: 메뉴, 도장 목록, 대화 상자, 알림 ───────────── */
+.context-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 200px;
+  padding: 5px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+}
+
+.context-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--surface);
+  text-align: left;
+}
+
+.context-item:hover:not(:disabled) {
+  background: var(--grayLv1);
+}
+
+.context-icon-space {
+  width: 1.1em;
+}
+
+.context-hint {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--grayLv3A11y);
+  font-size: 12px;
+}
+
+.context-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--grayLv2);
+}
+
+.stamp-menu {
+  position: fixed;
+  z-index: 55;
+  width: 360px;
+  padding: 12px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
+}
+
+.stamp-menu-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+
+.stamp-menu-head span {
+  color: var(--grayLv3A11y);
+  font-size: 12px;
+}
+
+.stamp-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.stamp-empty {
+  grid-column: 1 / -1;
+  margin: 8px 0;
+  color: var(--grayLv3A11y);
+}
+
+.stamp-cell {
+  position: relative;
+}
+
+.stamp {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 4px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 8px;
+  /* 투명 도장이 잘 보이게 바둑판 바탕 */
+  background: repeating-conic-gradient(#f3f5fa 0 25%, #fff 0 50%) 0 0 / 12px 12px;
+}
+
+.stamp:hover {
+  border-color: var(--primary);
+}
+
+.stamp img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.stamp span {
+  overflow: hidden;
+  width: 100%;
+  font-size: 11px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stamp-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+
+.stamp-cell:hover .stamp-remove {
+  display: inline-flex;
+}
+
+.stamp-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.merge-list {
+  max-height: 320px;
+  margin: 12px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--grayLv2);
+  border-radius: 10px;
+}
+
+.merge-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--grayLv1);
+}
+
+.merge-item:last-child {
+  border-bottom: 0;
+}
+
+.merge-number {
+  min-width: 18px;
+  color: var(--grayLv3A11y);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.merge-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--surface);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 원래 글자 고치기: 누르면 고칠 줄 */
+/* 파란 바탕 위에서도 보이게 파란 선 안팎에 흰 테를 두른다 */
+.text-hover {
+  position: absolute;
+  border-radius: 2px;
+  outline: 1.5px solid var(--primary);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.9), 0 0 0 2.5px rgba(255, 255, 255, 0.9);
+  background: rgba(46, 111, 242, 0.08);
+  pointer-events: none;
+}
+
+.signature-colors {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.signature-pad {
+  display: block;
+  max-width: 100%;
+  border: 1px dashed var(--grayLv3);
+  border-radius: 10px;
+  background: repeating-conic-gradient(#f6f7fa 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--grayLv4);
+  font-weight: 500;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--grayLv1);
+  color: var(--surface);
+}
+
+.button.primary {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.button.primary:hover:not(:disabled) {
+  background: var(--primaryA11y);
+  color: #fff;
+}
+
+.button.large {
+  height: 44px;
+  padding: 0 20px;
+  font-size: 15px;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  background: rgba(18, 19, 20, 0.28);
+}
+
+.dialog {
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  padding: 22px 24px 18px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.22);
+}
+
+.dialog-title {
+  margin: 0 0 14px;
+  font-size: 17px;
+}
+
+.dialog-body {
+  color: var(--grayLv4);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.dialog-body p {
+  margin: 0 0 10px;
+}
+
+.dialog-list {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  line-height: 1.6;
+}
+
+.dialog-url {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--grayLv1, #f3f4f6);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.dialog-note {
+  margin-top: 14px !important;
+  color: var(--grayLv3A11y);
+  font-size: 12px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.dialog-actions-spacer {
+  flex: 1;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  align-items: center;
+  gap: 10px 12px;
+}
+
+.form-grid select {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 7px;
+  background: #fff;
+}
+
+.form-grid .number-field {
+  justify-self: start;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.text-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--grayLv2);
+  border-radius: 8px;
+}
+
+.shortcuts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 24px;
+}
+
+.shortcuts h3 {
+  margin: 8px 0 4px;
+  color: var(--surface);
+  font-size: 13px;
+}
+
+.shortcuts dl {
+  margin: 0;
+}
+
+.shortcut-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  font-size: 12.5px;
+}
+
+.shortcut-row dd {
+  margin: 0;
+  text-align: right;
+}
+
+kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--grayLv2);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--grayLv1);
+  font-family: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 40px;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast {
+  max-width: 440px;
+  margin: 0;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #2b2d31;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 8px 24px rgba(0, 0, 0, 0.16);
+  color: #fff;
+  font-size: 13.5px;
+  line-height: 1.5;
+  animation: toast-in 0.18s ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.toast-error {
+  background: #b3261e;
+}
+
+.toast-warning {
+  background: #7a4a00;
+}
+
+/* ── 시작 화면 ─────────────────────────────────────────────── */
+.start {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  overflow: auto;
+  padding: 32px;
+}
+
+.start-card {
+  width: min(560px, 100%);
+  padding: 36px 40px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 10px 32px rgba(0, 0, 0, 0.06);
+}
+
+.start-title {
+  margin: 0 0 8px;
+  font-size: 26px;
+  letter-spacing: -0.01em;
+}
+
+.start-lead {
+  margin: 0 0 22px;
+  color: var(--grayLv4);
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+
+.start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.start-drop {
+  margin: 14px 0 0;
+  color: var(--grayLv3A11y);
+  font-size: 12.5px;
+}
+
+.start-recent {
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid var(--grayLv2);
+}
+
+.start-recent h2 {
+  margin: 0 0 8px;
+  color: var(--grayLv3A11y);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.start-recent ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-recent button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 7px;
+  color: var(--grayLv4);
+  text-align: left;
+}
+
+.start-recent button:hover {
+  background: var(--grayLv1);
+  color: var(--surface);
+}
+
+.recent-name {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-folder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--grayLv3A11y);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-error {
+  max-width: 560px;
+  margin: 120px auto 0;
+  padding: 0 24px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.app-error h1 {
+  margin: 0 0 12px;
+  font-size: 22px;
+}
+
+.app-error-detail {
+  color: var(--grayLv3);
+  font-family: Consolas, monospace;
+  font-size: 13px;
+}
+
+.dialog-note.is-error {
+  color: var(--danger);
+}
