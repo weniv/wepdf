@@ -62,9 +62,11 @@ const fillOld = (page, { stamp, recents }) =>
 
 const readNew = (page) =>
   page.evaluate(async () => {
-    const db = await new Promise((resolve) => {
-      const request = indexedDB.open("wenote-pdf", 1);
+    // 판 번호 없이 연다: 새 주소의 앱은 0.10.0부터 저장소를 판 2로 올린다(판 1로 열면 VersionError로 멈춘다)
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("wenote-pdf");
       request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
     });
     const list = await new Promise((resolve) => {
       const request = db.transaction("stamps").objectStore("stamps").getAll();
