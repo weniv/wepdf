@@ -82,7 +82,11 @@ export const createEngine = ({ pdfLib, security, buildPdf, inspectPdf, inspectRe
       if (missing.length) throw new Error("원본을 찾지 못했어요. 파일을 다시 열어 주세요.");
       let formReport = null;
       let redaction = null;
+      let unsupported = [];
       const bytes = await buildPdf({
+        onUnsupported: (chars) => {
+          unsupported = chars;
+        },
         sources: map,
         primary: primary && map.has(primary) ? primary : null,
         pages,
@@ -102,7 +106,7 @@ export const createEngine = ({ pdfLib, security, buildPdf, inspectPdf, inspectRe
       });
       // 암호 걸어 저장 (AES-256, 브라우저 안에서. 암호는 밖으로 나가지 않는다)
       const out = typeof password === "string" && password ? await security.encryptPdf(bytes, { pdfLib, password, objectsPerTick }) : bytes;
-      return { bytes: out, formProblems: formReport?.problems || [], encrypted: out !== bytes, redaction };
+      return { bytes: out, formProblems: formReport?.problems || [], unsupported, encrypted: out !== bytes, redaction };
     },
     /** 원래 글자 고치기 전에: 그 자리 글자를 직접 고칠 수 있는지, 색·크기·글꼴 */
     inspect: async ({ src, index, rect, view }) => {

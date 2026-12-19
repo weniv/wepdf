@@ -4,7 +4,7 @@
 // 그 밖의 브라우저는 <input type=file>로 열고, 저장하면 내려받기 폴더에 내려받는다.
 // 고르기 창은 탭 틀(맨 위 창)에서 띄운다. 사용자가 누른 것(활성화)은 문서 화면(iframe)에서 맨 위 창으로 올라가지만 거꾸로는 가지 않아서다.
 
-import { assertFileUnchanged, fileRevision } from "./fileSafety.js";
+import { assertFileUnchanged, fileRevision, hashBytes } from "./fileSafety.js";
 
 export const PDF_EXTENSIONS = [".pdf"];
 export const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"];
@@ -123,7 +123,7 @@ export const writeHandle = async (handle, bytes, expected = null) => {
   try {
     await writable.write(bytes);
     await writable.close();
-    return fileRevision(await handle.getFile());
+    return fileRevision(await handle.getFile(), await hashBytes(bytes));
   } catch (error) {
     await writable.abort?.().catch(() => {});
     throw error;

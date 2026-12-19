@@ -12,7 +12,7 @@ import saveLock from "../../../desktop/pdf/saveLock.cjs";
 import { printPages } from "./print.js";
 import { auditText, mergeTextAudit } from "../../../desktop/renderer/lib/textAudit.js";
 import { openForAudit } from "../../../desktop/renderer/lib/pdfjs.js";
-import { getSetting, recentFiles, rememberRecent, stamps } from "../shared/store.js";
+import { getSetting, recentFiles, recoveryLockName, rememberRecent, removeRecovery, saveRecovery, stamps } from "../shared/store.js";
 import {
   canSaveHandles,
   describeWriteError,
@@ -78,6 +78,14 @@ const sources = (() => {
     },
   };
 })();
+// 자동 보관: 이 문서 화면의 표시. 살아 있는 동안 자물쇠를 쥐어, 꺼진 뒤 남은 보관만 되살릴 것으로 알아본다
+const recoveryId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+try {
+  navigator.locks?.request(recoveryLockName(recoveryId), () => new Promise(() => {}));
+} catch {
+  // 자물쇠를 못 쓰는 브라우저는 보관을 되살릴 때 아무것도 되살리지 않는다
+}
+const RECOVERY_MAX_BYTES = 100 * 1024 * 1024;
 const doc = {
   /** 저장할 파일 (파일 접근 API로 열었거나 저장한 파일). 없으면 저장할 때 고른다 */
   handle: null,
@@ -121,7 +129,12 @@ const prepareSource = async (name, input) => {
     const warning = `'${name}'을(를) 살피지 못했어요 (${error.message}). wepdf로 넣은 글 상자·그림이 있었다면 저장할 때 한 번 더 들어갈 수 있어요.`;
     return { id, name, bytes, restored: null, encrypted: false, unlocked: false, signed: false, warning };
   }
-  if (result.encrypted) return { id, name, bytes, restored: null, encrypted: true, unlocked: false, signed: false };
+  if (result.encrypted) {
+    doc.noRecovery = true;
+    return { id, name, bytes, restored: null, encrypted: true, unlocked: false, signed: false };
+  }
+  // 여는 암호를 풀어 둔 평문은 보관하지 않는다 (보관본이 남으면 암호가 소용없다)
+  if (result.unlocked) doc.noRecovery = true;
   const kept = result.bytes || bytes;
   sources.setBytes(id, kept);
   return { id, name, bytes: kept, restored: result.restored || null, encrypted: false, unlocked: !!result.unlocked, signed: !!result.signed };
@@ -136,6 +149,8 @@ const payloadOf = async (spec = {}) => {
   doc.lockPassword = null;
   doc.name = spec.name || null;
   doc.primary = null;
+  doc.noRecovery = false;
+  doc.recoveredFrom = spec.recoveredFrom || null;
   const payload = {
     tabId: 0,
     filePath: null,
@@ -152,8 +167,10 @@ const payloadOf = async (spec = {}) => {
     doc.primary = source.id;
     Object.assign(payload, { filePath: spec.name, sources: [source], primary: source.id });
     doc.saveAsFirst = source.unlocked || source.signed;
+    if (spec.recovered) payload.recovered = true;
     const notice = notices.openNotice(source);
-    if (notice) payload.notice = notice;
+    if (spec.recovered) payload.notice = "자동 보관한 고친 내용을 다시 열었어요. 저장하면 새 파일로 저장해요.";
+    else if (notice) payload.notice = notice;
     else if (source.restored) payload.notice = "wepdf로 넣은 글 상자·그림을 다시 고칠 수 있어요.";
     else if (source.warning) payload.notice = source.warning;
   } else if (spec.kind === "images") {
@@ -238,11 +255,21 @@ const buildBytes = async ({ pages, images = {}, forms = null, keepEditable, titl
   const result = await call("build", { primary, pages, images, forms, keepEditable, title, password, redactedText });
   if (!result?.bytes) throw new Error("PDF를 만들지 못했어요.");
   lastFormProblems = result.formProblems || [];
+  lastUnsupported = result.unsupported || [];
   lastRedaction = await auditSavedText(result.bytes, result.redaction || null, redactedText, password);
   return result.bytes;
 };
 let lastRedaction = null;
 let lastFormProblems = [];
+let lastUnsupported = [];
+
+/** 되살려 연 문서의 옛 자동 보관을 지운다 */
+const dropRecoveredFrom = async () => {
+  if (!doc.recoveredFrom) return;
+  const id = doc.recoveredFrom;
+  doc.recoveredFrom = null;
+  await removeRecovery(id);
+};
 
 const stripPdf = (name) => String(name || "").replace(/\.pdf$/i, "");
 
@@ -280,16 +307,40 @@ const save = async ({ pages, images = {}, forms = null, saveAs = false, exportOn
     return { error: describeWriteError(error) };
   }
 
-  const fileName = target ? target.name : `${baseName}.pdf`;
+  let fileName = target ? target.name : `${baseName}.pdf`;
   let bytes;
   try {
     bytes = await buildBytes({ pages, images, forms, keepEditable: getSetting("keepEditable") !== false, title: stripPdf(fileName), password: lock, redactedText });
   } catch (error) {
-    return { error: error.message };
+    return { error: notices.friendlyError(error.message, "저장하지 못했어요. 다른 이름으로 저장해 보세요.") };
   }
   try {
     if (target) {
-      const revision = await writeHandle(target, bytes, target === doc.handle ? doc.revision : null);
+      let revision;
+      try {
+        revision = await writeHandle(target, bytes, target === doc.handle ? doc.revision : null);
+      } catch (error) {
+        if (error?.name !== "FileChangedError") throw error;
+        // 열어 둔 사이 다른 프로그램이 내용을 바꿨다: 거절하지 않고 묻는다
+        const answer = await host.ask(window, {
+          message: "다른 프로그램이 이 파일을 바꿨어요.",
+          detail: "wepdf에서 연 뒤에 파일이 달라졌어요. 그대로 저장하면 그 바뀐 내용이 사라져요.",
+          buttons: [
+            { id: "saveas", label: "다른 이름으로 저장", primary: true },
+            { id: "overwrite", label: "덮어쓰기" },
+            { id: "cancel", label: "취소" },
+          ],
+          cancelId: "cancel",
+        });
+        if (answer === "overwrite") revision = await writeHandle(target, bytes, null);
+        else if (answer === "saveas") {
+          const picked = canSaveHandles() ? await pickSaveHandle(`${baseName}.pdf`) : null;
+          if (!picked) return null;
+          target = picked;
+          fileName = target.name;
+          revision = await writeHandle(target, bytes, null);
+        } else return null;
+      }
       if (!copyOnly) doc.revision = revision;
     }
     else download(bytes, fileName);
@@ -305,7 +356,7 @@ const save = async ({ pages, images = {}, forms = null, saveAs = false, exportOn
     host.saved(window, { name: fileName, handle: doc.handle });
     if (target) rememberRecent(target).catch(() => {});
   }
-  return { filePath: viaDownload ? `내려받기 폴더/${fileName}` : fileName, name: fileName, size: bytes.length, encrypted: !!lock, plain: !!plain, formProblems: lastFormProblems, redaction: lastRedaction };
+  return { filePath: viaDownload ? `내려받기 폴더/${fileName}` : fileName, name: fileName, size: bytes.length, encrypted: !!lock, plain: !!plain, formProblems: lastFormProblems, unsupported: lastUnsupported, redaction: lastRedaction };
 };
 
 // ── 글쇠 (메뉴 단축키) ──────────────────────────────────────────────
@@ -336,6 +387,41 @@ window.wenotePdf = {
     return initial;
   },
   setDirty: (dirty) => host.setDirty(window, !!dirty),
+  /**
+   * 자동 보관 (데스크톱 main.cjs doc:autosave와 같은 약속): 고친 내용을 다시 고칠 수 있는 PDF로 이 브라우저의 IndexedDB에 둔다.
+   * request가 null이면 지운다. 암호를 푼 문서·너무 큰 문서는 보관하지 않는다
+   */
+  autosave: async (request) => {
+    if (!request) {
+      // 저장했거나 되돌려 고친 내용이 없어졌다: 되살려 연 문서의 옛 보관도 함께 지운다 (다음에 또 되살리자고 묻지 않게)
+      await removeRecovery(recoveryId);
+      await dropRecoveredFrom();
+      return { cleared: true };
+    }
+    if (doc.noRecovery || doc.lockPassword) {
+      await removeRecovery(recoveryId);
+      await dropRecoveredFrom();
+      return { skipped: true };
+    }
+    const ids = usedSources(request.pages);
+    const primary = doc.primary && ids.includes(doc.primary) ? doc.primary : null;
+    const result = await call("build", { primary, pages: request.pages, images: request.images || {}, forms: request.forms || null, keepEditable: true, title: stripPdf(displayName()) });
+    if (!result?.bytes || result.bytes.length > RECOVERY_MAX_BYTES) {
+      await removeRecovery(recoveryId);
+      return { skipped: true };
+    }
+    try {
+      await saveRecovery({ id: recoveryId, name: displayName(), time: Date.now(), bytes: result.bytes });
+    } catch (error) {
+      // 용량 초과 등으로 못 썼다: 쓰기가 실패하면 같은 키의 옛 보관은 그대로 남으니(마지막 성공 보관) 지우지 않고 알리기만 한다
+      return { failed: true, error: error?.message || String(error) };
+    }
+    // 되살려 연 문서면, 새로 보관을 마쳤으니 옛 보관을 지운다
+    await dropRecoveredFrom();
+    return { saved: true, size: result.bytes.length };
+  },
+  /** 문서를 불러오지 못했다: 탭을 열기 전의 빈 탭으로 되돌린다 */
+  loadFailed: () => host.loadFailed(window),
   openPaths: async (paths) => host.openEntries(window, await resolvePaths(paths)),
   openDialog: () => host.openDialog(window),
   readForInsert: async ({ paths = null, kind = "pdf" } = {}) => {
@@ -424,6 +510,7 @@ window.wenotePdf = {
     try {
       const result = await call("unlock", { id: src, bytes, password: String(password ?? "") });
       sources.setBytes(src, result.bytes);
+      doc.noRecovery = true;
       if (src === doc.primary) {
         doc.saveAsFirst = true;
         // 저장할 때 같은 암호로 다시 잠근다
@@ -499,6 +586,10 @@ const bridgeForHost = {
   thumbnails: (enabled) => emit("settings:thumbnails", !!enabled),
   /** 탭 틀의 "이미 연 파일인가" 확인 */
   handle: () => doc.handle,
+  /** 자동 보관 표시 (탭을 버리거나 저장하고 닫을 때 탭 틀이 그 보관을 지운다) */
+  recoveryId,
+  /** 되살려 연 문서의 옛 자동 보관 id (탭을 닫을 때 함께 지운다) */
+  recoveredFrom: () => doc.recoveredFrom,
   /** 다시 걸 암호가 있는지 (탭 틀이 메뉴 '암호 빼고 저장…'을 켜고 끈다. 암호 자체는 넘기지 않는다) */
   locked: () => !!doc.lockPassword,
   name: () => displayName(),

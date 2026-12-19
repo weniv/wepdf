@@ -3,7 +3,7 @@
 // 칸에 넣은 값은 PDF 양식 값(/V)으로 적고, 칸 모양(appearance)도 새로 그려 넣는다. 다른 PDF 프로그램이 모양을 다시 그리지 않아도
 // 넣은 값이 보이게. pdf-lib의 기본 글꼴(Helvetica)은 한글을 못 그리므로, 한글 등이 든 값은 앱 글꼴을 그 글자만큼 줄여(fonts.cjs) 넣고 그린다.
 // 칸이 그려져 있기만 하고 양식 칸이 아닌 PDF(한글·스캔한 서식 대부분)는 여기서 다루지 않는다 (글 상자를 칸 위에 넣는다).
-const { PDFBool, PDFDict, PDFName, PDFRef, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFButton, PDFSignature, StandardFonts } = require("pdf-lib");
+const { PDFArray, PDFBool, PDFDict, PDFName, PDFRef, PDFString, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFButton, PDFSignature, StandardFonts } = require("pdf-lib");
 const { faceKey, subsetFace, pdfFontName } = require("./fonts.cjs");
 
 const TYPE_LABELS = { text: "글", checkbox: "체크", radio: "하나 고르기", dropdown: "목록", list: "목록", button: "단추", signature: "서명", unknown: "알 수 없음" };
@@ -340,4 +340,230 @@ const fillFields = async (doc, values, { font = "noto", strict = false } = {}) =
   return { filled, problems, xfaRemoved };
 };
 
-module.exports = { FormError, TYPE_LABELS, fillFields, hasForm, readFields };
+// ── 복사한 쪽의 양식 칸 등록 ──
+// pdf-lib의 copyPages는 칸 조각(widget)을 쪽 주석으로만 복사하고 /AcroForm /Fields에는 넣지 않는다. 그러면 복제한 쪽·다른 PDF에서 끼운 쪽의
+// 칸이 양식 칸으로 읽히지 않고, 같은 이름의 칸이 쪽마다 따로 놀아 값이 한쪽에만 들어간다.
+// 그래서 복사한 쪽의 조각을 최상위 칸까지 거슬러 올라가 /Fields에 넣고, 같은 이름(조각이 칸 이름을 나눠 갖는 단순한 칸)이면
+// 먼저 있던 칸의 /Kids로 합쳐 한 칸의 여러 조각으로 만든다.
+const FIELD_KEYS = ["FT", "T", "TU", "TM", "Ff", "V", "DV", "DA", "Q", "DS", "RV", "MaxLen", "Opt", "I", "TI", "Lock", "SV"].map((key) => PDFName.of(key));
+const FT = PDFName.of("FT");
+const KIDS = PDFName.of("Kids");
+const PARENT = PDFName.of("Parent");
+const T_KEY = PDFName.of("T");
+
+const lookup = (context, value) => (value instanceof PDFRef ? context.lookup(value) : value);
+
+/** 칸 이름 글자 (없으면 null) */
+const partialName = (dict) => {
+  const value = dict.get(T_KEY);
+  return value && typeof value.decodeText === "function" ? value.decodeText() : null;
+};
+
+/** 이 칸이 이름을 나눠 갖는 하위 칸 없이 조각만 거느리는가 (Kids가 없거나 Kids가 모두 /T 없는 조각) */
+const isSimpleField = (context, dict) => {
+  const kids = lookup(context, dict.get(KIDS));
+  if (!(kids instanceof PDFArray)) return true;
+  return kids.asArray().every((kid) => {
+    const item = lookup(context, kid);
+    return item instanceof PDFDict && !item.get(T_KEY) && !item.get(KIDS);
+  });
+};
+
+/**
+ * @param {PDFDocument} doc
+ * @param {PDFPage[]} pages  복사해 넣은 쪽 (조각이 이 쪽 주석에 있다)
+ * @param {PDFDocument[]} [sourceDocs]  복사해 온 문서 (양식 기본값 /DA를 받아 온다)
+ * @param {Map<PDFPage,string>} [origins]  쪽 → 어느 문서에서 왔는지 표시 ("base"는 이 문서에 먼저 있던 칸과 같은 문서).
+ *   같은 문서에서 온 칸끼리만 같은 이름이면 한 칸으로 묶는다. 다른 문서의 같은 이름 칸은 이름 뒤에 번호를 붙여 따로 둔다
+ *   (서로 다른 서류의 '이름'·'날짜' 칸이 한 칸으로 묶여 값이 번지지 않게). 표시가 없으면 모두 같은 문서로 본다.
+ */
+const registerCopiedWidgets = (doc, pages, sourceDocs = [], origins = null) => {
+  const originOfPage = (page) => origins?.get(page) ?? "base";
+  const { context, catalog } = doc;
+  // 1. 복사한 쪽의 조각 → 최상위 칸
+  const mine = new Set();
+  for (const page of pages) {
+    const annots = page.node.Annots();
+    if (!annots) continue;
+    for (let i = 0; i < annots.size(); i += 1) {
+      const ref = annots.get(i);
+      if (ref instanceof PDFRef) mine.add(ref.tag);
+    }
+  }
+  const tops = new Map(); // 최상위 칸 참조 태그 → 참조
+  const topOrigin = new Map(); // 최상위 칸 참조 태그 → 문서 표시
+  for (const page of pages) {
+    const annots = page.node.Annots();
+    if (!annots) continue;
+    for (let i = 0; i < annots.size(); i += 1) {
+      const ref = annots.get(i);
+      const dict = lookup(context, ref);
+      if (!(ref instanceof PDFRef) || !(dict instanceof PDFDict)) continue;
+      if (dict.get(PDFName.of("Subtype"))?.decodeText?.() !== "Widget") continue;
+      let topRef = ref;
+      let top = dict;
+      for (let depth = 0; depth < 40; depth += 1) {
+        const parent = top.get(PARENT);
+        const parentDict = lookup(context, parent);
+        if (!(parent instanceof PDFRef) || !(parentDict instanceof PDFDict)) break;
+        topRef = parent;
+        top = parentDict;
+      }
+      // 조각이 아니라 칸이 아닌 위젯(칸 이름 없음)은 건너뛴다
+      if (!top.get(FT) && !top.get(KIDS) && !top.get(T_KEY)) continue;
+      tops.set(topRef.tag, topRef);
+      topOrigin.set(topRef.tag, originOfPage(page));
+    }
+  }
+  if (!tops.size) return;
+
+  let acroForm = lookup(context, catalog.get(PDFName.of("AcroForm")));
+  if (!(acroForm instanceof PDFDict)) {
+    acroForm = context.obj({ Fields: [] });
+    for (const source of sourceDocs) {
+      const from = lookup(source.context, source.catalog.get(PDFName.of("AcroForm")));
+      const da = from instanceof PDFDict ? from.get(PDFName.of("DA")) : null;
+      if (da) {
+        acroForm.set(PDFName.of("DA"), da);
+        break;
+      }
+    }
+    catalog.set(PDFName.of("AcroForm"), context.register(acroForm));
+    acroForm = lookup(context, catalog.get(PDFName.of("AcroForm")));
+  }
+  let fields = lookup(context, acroForm.get(PDFName.of("Fields")));
+  if (!(fields instanceof PDFArray)) {
+    fields = context.obj([]);
+    acroForm.set(PDFName.of("Fields"), fields);
+  }
+  const registered = fields.asArray();
+  const have = new Set(registered.filter((ref) => ref instanceof PDFRef).map((ref) => ref.tag));
+
+  // 2. 복사한 쪽에 없는 조각(다른 쪽의 조각까지 딸려 온 것)은 칸에서 뺀다
+  const trim = (ref, depth) => {
+    const dict = lookup(context, ref);
+    if (!(dict instanceof PDFDict) || depth > 40) return true;
+    const kids = lookup(context, dict.get(KIDS));
+    if (kids instanceof PDFArray && kids.size()) {
+      const list = kids.asArray();
+      const alive = list.filter((kid) => trim(kid, depth + 1));
+      if (!alive.length) return false;
+      if (alive.length !== list.length) dict.set(KIDS, context.obj(alive));
+      return true;
+    }
+    return ref instanceof PDFRef ? mine.has(ref.tag) : true;
+  };
+
+  // 문서 표시 + 이름 → 칸. 먼저 있던 칸은 "base" 문서 것이다
+  const nameIndex = new Map();
+  const allNames = new Set();
+  const indexKey = (origin, name) => `${origin}\u0000${name}`;
+  for (const ref of registered) {
+    const dict = lookup(context, ref);
+    if (!(dict instanceof PDFDict) || partialName(dict) == null) continue;
+    allNames.add(partialName(dict));
+    nameIndex.set(indexKey("base", partialName(dict)), ref);
+  }
+
+  const widgetsOf = (ref) => {
+    const dict = lookup(context, ref);
+    const kids = lookup(context, dict.get(KIDS));
+    return kids instanceof PDFArray && kids.size() ? kids.asArray() : [ref];
+  };
+  const toWidget = (ref, parentRef) => {
+    const dict = lookup(context, ref);
+    for (const key of FIELD_KEYS) dict.delete(key);
+    dict.set(PARENT, parentRef);
+  };
+
+  for (const [tag, ref] of tops) {
+    if (have.has(tag) || !trim(ref, 0)) continue;
+    const dict = lookup(context, ref);
+    dict.delete(PARENT);
+    const origin = topOrigin.get(tag) ?? "base";
+    let name = partialName(dict);
+    // 다른 문서에서 온 칸이 이미 있는 이름과 겹치면 이름 뒤에 번호를 붙여 따로 둔다
+    if (name != null && allNames.has(name) && !nameIndex.has(indexKey(origin, name)) && dict.get(T_KEY) && typeof dict.get(T_KEY).decodeText === "function") {
+      let n = 2;
+      while (allNames.has(`${name}_${n}`)) n += 1;
+      name = `${name}_${n}`;
+      dict.set(T_KEY, PDFString.of(name));
+    }
+    const target = name != null ? nameIndex.get(indexKey(origin, name)) : null;
+    const targetDict = target ? lookup(context, target) : null;
+    if (!target || target.tag === tag || !(targetDict instanceof PDFDict) || String(targetDict.get(FT)) !== String(dict.get(FT)) || isSimpleField(context, targetDict) !== isSimpleField(context, dict)) {
+      fields.push(ref);
+      have.add(tag);
+      if (name != null) allNames.add(name);
+      if (name != null) nameIndex.set(indexKey(origin, name), ref);
+      continue;
+    }
+    mergeInto(target, ref, origin, name, 0);
+    have.add(tag);
+  }
+
+  /**
+   * 같은 이름의 칸이 있으면 그 칸으로 합친다. 합쳐지는 쪽의 칸 값은 버리고 먼저 있던 칸의 값을 쓴다.
+   * 조각만 거느린 칸은 조각으로 합치고, 하위 칸을 거느린 칸(person.first처럼 이름이 계층인 칸)은 같은 이름의 하위 칸끼리 짝지어 내려가며 합친다
+   */
+  function mergeInto(target, ref, origin, name, depth) {
+    const targetDict = lookup(context, target);
+    if (isSimpleField(context, targetDict)) {
+      let parentRef = target;
+      let parentDict = targetDict;
+      if (!(lookup(context, targetDict.get(KIDS)) instanceof PDFArray)) {
+        // 칸과 조각이 한 사전인 칸: 칸 속성을 새 부모로 옮기고 원래 사전은 조각으로 둔다
+        const up = targetDict.get(PARENT);
+        const parent = context.obj({});
+        for (const key of FIELD_KEYS) {
+          if (targetDict.has(key)) {
+            parent.set(key, targetDict.get(key));
+            targetDict.delete(key);
+          }
+        }
+        parentRef = context.register(parent);
+        parentDict = parent;
+        parentDict.set(KIDS, context.obj([target]));
+        targetDict.set(PARENT, parentRef);
+        // 원래 칸이 있던 자리(최상위면 /Fields, 하위 칸이면 부모의 /Kids)를 새 부모로 바꾼다
+        let holder = fields;
+        if (up) {
+          parent.set(PARENT, up);
+          const upKids = lookup(context, lookup(context, up)?.get?.(KIDS));
+          if (upKids instanceof PDFArray) holder = upKids;
+        }
+        const list = holder.asArray();
+        const index = list.findIndex((item) => item instanceof PDFRef && item.tag === target.tag);
+        if (index >= 0) holder.set(index, parentRef);
+        const at = registered.findIndex((item) => item instanceof PDFRef && item.tag === target.tag);
+        if (!up && at >= 0) registered[at] = parentRef;
+        if (nameIndex.get(indexKey(origin, name)) === target) nameIndex.set(indexKey(origin, name), parentRef);
+      }
+      const parentKids = lookup(context, parentDict.get(KIDS));
+      for (const widget of widgetsOf(ref)) {
+        toWidget(widget, parentRef);
+        parentKids.push(widget);
+      }
+      return;
+    }
+    const targetKids = lookup(context, targetDict.get(KIDS));
+    for (const kid of widgetsOf(ref)) {
+      const kidDict = lookup(context, kid);
+      const kidName = kidDict instanceof PDFDict ? partialName(kidDict) : null;
+      const match =
+        kidName == null || depth > 40
+          ? null
+          : targetKids.asArray().find((item) => {
+              const itemDict = lookup(context, item);
+              return itemDict instanceof PDFDict && partialName(itemDict) === kidName && String(itemDict.get(FT)) === String(kidDict.get(FT)) && isSimpleField(context, itemDict) === isSimpleField(context, kidDict);
+            });
+      if (match) mergeInto(match, kid, origin, null, depth + 1);
+      else {
+        kidDict.set(PARENT, target);
+        targetKids.push(kid);
+      }
+    }
+  }
+};
+
+module.exports = { FormError, TYPE_LABELS, fillFields, hasForm, readFields, registerCopiedWidgets };

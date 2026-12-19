@@ -199,6 +199,13 @@ test("MCP: 편집 제한(보안 설정)만 걸린 PDF도 풀어서 고치고, �
     const fixed = fs.readFileSync(env.savedPath(result));
     assert.ok(!/\/Encrypt\s*(\d+\s+\d+\s+R|<<)/.test(fixed.toString("latin1")));
     assert.match((await pdfText(fixed))[1], /확인서/);
+    // 글 상자 넣기 같은 다른 도구도 결과에 보안 설정이 풀렸다고 알린다
+    const added = await env.ok("add_text", { path: "보안.pdf", page: 1, text: "AI가 넣은 글", x: 72, y: 60 });
+    assert.match(added, /보안 설정/);
+    for (const name of ["aes-128-objstm", "aes-256-r5", "rc4-128", "rc4-40"]) {
+      fs.copyFileSync(fileURLToPath(new URL(`./fixtures/encrypted/${name}.pdf`, import.meta.url)), path.join(env.pdfs, `${name}.pdf`));
+      assert.match(await env.ok("add_text", { path: `${name}.pdf`, page: 1, text: "AI", x: 72, y: 60 }), /보안 설정/, name);
+    }
     const locked = await env.call("read_pdf_text", { path: "잠금.pdf" });
     assert.equal(locked.error, true);
     assert.match(locked.text, /여는 암호/);
@@ -807,4 +814,54 @@ test("차트 표 읽기(parseChartTable)·눈금(niceTicks)", async () => {
   assert.ok(parseChartTable("").error);
   assert.deepEqual(niceTicks(0, 300), [0, 100, 200, 300]);
   assert.deepEqual(niceTicks(-2, 8), [-5, 0, 5, 10]);
+});
+
+test("MCP: 좌표에 null·빈 글자를 주면 0으로 읽지 않고 값이 없다는 오류를 낸다", async () => {
+  const env = await setup();
+  try {
+    for (const bad of [{ x: null, y: null }, { x: "", y: "" }, { x: "  ", y: 10 }]) {
+      const result = await env.call("add_text", { path: "계획서.pdf", page: 1, text: "x", ...bad });
+      assert.equal(result.error, true, JSON.stringify(bad));
+    }
+    // 숫자 글은 그대로 받는다
+    assert.equal((await env.call("add_text", { path: "계획서.pdf", page: 1, text: "x", x: "72", y: "60" })).error, false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("MCP: 원본이 있는 'AI 수정' 사본은 목록·찾기에서 접는다", async () => {
+  const env = await setup();
+  try {
+    fs.copyFileSync(path.join(env.pdfs, "영문.pdf"), path.join(env.pdfs, "영문 (AI 수정).pdf"));
+    fs.copyFileSync(path.join(env.pdfs, "영문.pdf"), path.join(env.pdfs, "영문 (AI 수정 2).pdf"));
+    // 원본이 없는 사본은 그대로 보인다
+    fs.copyFileSync(path.join(env.pdfs, "영문.pdf"), path.join(env.pdfs, "고아 (AI 수정).pdf"));
+    const list = await env.ok("list_pdfs");
+    assert.ok(!list.includes("영문 (AI 수정"));
+    assert.ok(list.includes("고아 (AI 수정).pdf"));
+    assert.match(list, /AI 수정 사본 2개는 원본이 있어 접었어요/);
+    const found = await env.ok("search_pdfs", { query: "page 3" });
+    assert.ok(!found.includes("영문 (AI 수정"));
+    assert.match(found, /AI 수정 사본 2개는 원본이 있어 찾지 않았어요/);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("MCP: 돌린 쪽에서 글자를 바꿔도 새 글은 원래 줄과 같은 방향(기본 틀 rot 0)으로 남는다", async () => {
+  const env = await setup();
+  try {
+    const rotated = env.savedPath(await env.ok("rotate_pages", { path: "영문.pdf", angle: 90 }));
+    const result = await env.ok("replace_text", { path: rotated, find: "Page 1", replace: "Seite 1" });
+    const restored = await restoreEdits(new Uint8Array(fs.readFileSync(env.savedPath(result))));
+    const page = restored.pages[0];
+    const item = page.items.find((candidate) => candidate.type === "text" && candidate.text.includes("Seite"));
+    assert.ok(item, "새 글 상자가 있어야 한다");
+    assert.equal(item.rot, 0);
+    // 원래 줄은 기본 틀에서 가로였으니 새 글 상자도 가로(너비 > 높이)
+    assert.ok(item.nw > item.nh, `${item.nw} x ${item.nh}`);
+  } finally {
+    env.cleanup();
+  }
 });

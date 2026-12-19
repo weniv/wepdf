@@ -28,6 +28,7 @@ import { clearPreviews, displaySource } from "./lib/previews.js";
 import { itemBaseBox, redactRects, redactTextItems, replaceVisibleText } from "./lib/redactText.js";
 import { findingKeys } from "./lib/textAudit.js";
 import { lineBoxAt } from "./lib/textLines.js";
+import { OPEN_BROKEN, errorDetail } from "./lib/errorText.js";
 import MergeDialog from "./components/MergeDialog.jsx";
 import { DEFAULT_STYLES, ONE_SHOT_TOOLS, TOOLS, isOldCover, isPlainCover, linePlace, styleKeyOf, toolOf } from "./lib/tools.js";
 
@@ -225,6 +226,7 @@ const App = () => {
   // 고칠 때마다 타이머를 다시 걸면 쉬지 않고 고치는 동안 한 번도 보관하지 않으므로, 걸린 타이머가 있으면 그대로 둔다
   const lastAutosave = useRef(0);
   const autosaveTimer = useRef(null);
+  const autosaveWarned = useRef(false);
   useEffect(() => {
     if (!api.autosave || status !== "ready" || readOnly || !dirty) {
       clearTimeout(autosaveTimer.current);
@@ -242,7 +244,15 @@ const App = () => {
       const { doc: state, readOnly: locked } = latest.current;
       if (locked || !isDirty(state)) return;
       lastAutosave.current = Date.now();
-      api.autosave({ pages: savePages(state.pages), images: imagesFor(state.pages), forms: state.forms }).catch(() => {});
+      api
+        .autosave({ pages: savePages(state.pages), images: imagesFor(state.pages), forms: state.forms })
+        .then((result) => {
+          if (result?.failed && !autosaveWarned.current) {
+            autosaveWarned.current = true;
+            toast("자동 보관을 못 하고 있어요. 저장 공간이 부족할 수 있어요. 고친 내용은 저장해 두세요.", "warning", 8000);
+          }
+        })
+        .catch(() => {});
     }, wait);
   }, [doc.pages, doc.forms, dirty, status, readOnly]);
   useEffect(() => () => clearTimeout(autosaveTimer.current), []);
@@ -352,7 +362,9 @@ const App = () => {
       } catch (error) {
         console.error(error);
         setStatus("error");
-        toast(`PDF를 열지 못했어요. ${error.message || ""}`, "error", 8000);
+        // 웹판: 열기 전에 '고친 내용 있음'·파일 이름으로 정해 둔 탭을 빈 탭으로 되돌린다
+        api.loadFailed?.();
+        toast(`PDF를 열지 못했어요. ${errorDetail(error, OPEN_BROKEN)}`.trim(), "error", 8000);
       }
     },
     [pagesFromSource, toast]
@@ -997,7 +1009,7 @@ const App = () => {
           toast(`'${source.name}'은(는) 암호가 걸린 PDF라, 이 쪽들이 있는 동안은 저장할 수 없어요.`, "warning", 6000);
         } else if (source.signed) toast(`'${source.name}': ${SIGNED_NOTICE}`, "warning", 8000);
       } catch (error) {
-        toast(`'${source.name}'을(를) 열지 못했어요. ${error.message || ""}`, "error");
+        toast(`'${source.name}'을(를) 열지 못했어요. ${errorDetail(error, OPEN_BROKEN)}`.trim(), "error");
       }
     }
     for (const image of result.images) {
@@ -1184,7 +1196,7 @@ const App = () => {
       if (result.error) toast(result.error, "error", 8000);
       else toast(`${result.count}쪽을 그림(PNG, 150dpi)으로 저장했어요: ${result.folder}`, "info", 6000);
     } catch (error) {
-      toast(`그림으로 저장하지 못했어요. ${error.message || ""}`, "error", 8000);
+      toast(`그림으로 저장하지 못했어요. ${errorDetail(error)}`.trim(), "error", 8000);
     } finally {
       setBusy(null);
     }
@@ -1331,6 +1343,7 @@ const App = () => {
       }
       dispatch({ type: "markSaved", pages: snapshot, forms: formsSnapshot });
       if (result.formProblems?.length) toast(`양식 칸 일부를 넣지 못했어요: ${result.formProblems.join(" / ")}`, "warning", 9000);
+      if (result.unsupported?.length) toast(`글꼴에 없는 글자(${result.unsupported.slice(0, 6).join(" ")})는 그릴 수 없어서 뺐어요.`, "warning", 9000);
       setMeta((previous) => ({ ...previous, filePath: result.filePath, name: result.name }));
       toast(
         result.encrypted
@@ -1343,7 +1356,7 @@ const App = () => {
       if (showRedaction(result.redaction) && closing) return false;
       return true;
     } catch (error) {
-      toast(`저장하지 못했어요. ${error.message || ""}`, "error", 8000);
+      toast(`저장하지 못했어요. ${errorDetail(error)}`.trim(), "error", 8000);
       return false;
     } finally {
       savingRef.current = false;
@@ -1371,7 +1384,7 @@ const App = () => {
         showRedaction(result.redaction);
       }
     } catch (error) {
-      toast(`저장하지 못했어요. ${error.message || ""}`, "error", 8000);
+      toast(`저장하지 못했어요. ${errorDetail(error)}`.trim(), "error", 8000);
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -1425,7 +1438,7 @@ const App = () => {
         },
       });
     } catch (error) {
-      toast(`인쇄하지 못했어요. ${error.message || ""}`, "error", 8000);
+      toast(`인쇄하지 못했어요. ${errorDetail(error)}`.trim(), "error", 8000);
     } finally {
       urls.forEach((url) => URL.revokeObjectURL(url));
       printPreviewBusy.current = false;
@@ -1830,6 +1843,15 @@ const App = () => {
           setEditing(null);
           dispatch({ type: "redo" });
         }
+        break;
+      // 웹판 메뉴의 잘라내기·복사·붙여넣기 (데스크톱 메뉴는 운영체제 기본 동작을 쓴다). 쓰는 길은 오른쪽 단추 메뉴와 같다
+      case "edit:cut":
+      case "edit:copy":
+        if (isTyping(document.activeElement)) document.execCommand(command === "edit:cut" ? "cut" : "copy");
+        else copyFromMenu(command === "edit:cut");
+        break;
+      case "edit:paste":
+        if (!isTyping(document.activeElement)) pasteFromMenu();
         break;
       case "edit:delete":
         if (!deleteSelection() && thumbsFocused.current) pageCommand("page:delete");
@@ -2343,7 +2365,7 @@ const App = () => {
               needsFit.current = true;
               setStatus("ready");
             } catch (error) {
-              toast(`그림으로 PDF를 만들지 못했어요. ${error.message || ""}`, "error");
+              toast(`그림으로 PDF를 만들지 못했어요. ${errorDetail(error)}`.trim(), "error");
             }
           }}
         />

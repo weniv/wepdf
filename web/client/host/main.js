@@ -3,11 +3,11 @@
 // 메뉴 줄, 탭 줄(desktop/renderer/tabs/tabs.js 그대로), 탭마다 문서 화면 하나(doc.html을 띄운 iframe).
 // 문서 화면은 window.wenoteHost로 부탁하고(web/client/doc/bridge.js), 틀은 문서 화면이 넘겨준 통로(bridge)로 알린다.
 import { createMenuBar } from "./menu.js";
-import { fileRevision } from "../shared/fileSafety.js";
+import { fileRevision, hashBytes } from "../shared/fileSafety.js";
 import { downloadItems } from "./family.js";
 import { alertDialog, askDialog, toast } from "./dialogs.js";
 import { carryFromFormer } from "../shared/carry.js";
-import { clearRecent, getRecent, getSetting, putCarriedStamps, recentFiles, rememberRecent, removeRecent, setSetting } from "../shared/store.js";
+import { clearRecent, getRecent, getSetting, liveRecoveryIds, putCarriedStamps, recentFiles, recoveries, rememberRecent, removeRecent, removeRecovery, setSetting } from "../shared/store.js";
 import { canPickHandles, isImageFile, isPdfFile, looksLikePdf, MAX_IMAGE_BYTES, pickFiles, readBytes } from "../shared/files.js";
 import { isMac, MOD, shortcutOf, TAB_KEYS } from "../shared/keys.js";
 import "./host.css";
@@ -84,7 +84,7 @@ const createTab = (spec = null) => {
   frame.className = "doc-frame";
   frame.title = "PDF 문서";
   frame.src = "doc.html";
-  const tab = { id: tabCounter, frame, bridge: null, spec, name: spec?.name || null, handle: spec?.handle || null, dirty: !!spec && spec.kind === "images", hasDoc: !!spec, attached: false };
+  const tab = { id: tabCounter, frame, bridge: null, spec, name: spec?.name || null, handle: spec?.handle || null, dirty: !!spec && (spec.kind === "images" || !!spec.recovered), hasDoc: !!spec, attached: false };
   const at = tabs.findIndex((item) => item.id === activeId);
   tabs.splice(at >= 0 ? at + 1 : tabs.length, 0, tab);
   frames.appendChild(frame);
@@ -95,6 +95,10 @@ const createTab = (spec = null) => {
 const destroyTab = (tab) => {
   if (!tabs.includes(tab)) return;
   closedIndex = tabs.indexOf(tab);
+  // 저장했거나 버리고 닫은 문서의 자동 보관은 지운다 (다음에 되살리자고 묻지 않게)
+  if (tab.bridge?.recoveryId) removeRecovery(tab.bridge.recoveryId);
+  const recoveredFrom = tab.bridge?.recoveredFrom?.();
+  if (recoveredFrom) removeRecovery(recoveredFrom);
   tabs = tabs.filter((item) => item !== tab);
   tab.frame.remove();
   // 브라우저에서는 창을 닫을 수 없으니 마지막 탭을 닫으면 빈 탭을 하나 둔다
@@ -185,7 +189,7 @@ const findOpen = async (handle) => {
 /** 문서를 연다: 손대지 않은 빈 탭이면 그 탭에, 아니면 새 탭으로 */
 const openDoc = (spec, source) => {
   if (isBlank(source)) {
-    Object.assign(source, { name: spec.name, handle: spec.handle || null, hasDoc: true, dirty: spec.kind === "images" });
+    Object.assign(source, { name: spec.name, handle: spec.handle || null, hasDoc: true, dirty: spec.kind === "images" || !!spec.recovered });
     source.bridge.load(spec);
     activate(source.id);
     return source;
@@ -246,7 +250,7 @@ const openEntries = async (entries, source = activeTab()) => {
       await alertDialog({ message: `'${file.name}'을(를) 열지 못했어요.`, detail: "PDF 파일이 아니에요." });
       continue;
     }
-    reusable = openDoc({ kind: "pdf", name: file.name, bytes, handle, revision: fileRevision(file) }, reusable);
+    reusable = openDoc({ kind: "pdf", name: file.name, bytes, handle, revision: fileRevision(file, await hashBytes(bytes)) }, reusable);
     remember(handle);
   }
   if (images.length) await openImages(images, reusable);
@@ -265,6 +269,8 @@ const newFromImages = async () => {
 // ── 문서 화면이 부탁하는 것 (desktop/preload.cjs → main.cjs ipcMain) ──
 
 window.wenoteHost = {
+  // 문서 화면이 묻는 창을 띄운다 (덮어쓰기 확인 등)
+  ask: (_win, options) => askDialog(options),
   /** 문서 화면이 준비됐다. 열 문서(spec)를 돌려준다 */
   attach: (win, bridge) => {
     const tab = tabOf(win);
@@ -280,6 +286,13 @@ window.wenoteHost = {
     const tab = tabOf(win);
     if (!tab || tab.dirty === dirty) return;
     tab.dirty = dirty;
+    sendTabs();
+  },
+  /** 문서 화면이 문서를 불러오지 못했다: 열기 전에 미리 정해 둔 이름·고친 내용 표시를 지우고 빈 탭으로 되돌린다 */
+  loadFailed: (win) => {
+    const tab = tabOf(win);
+    if (!tab) return;
+    Object.assign(tab, { name: null, handle: null, hasDoc: false, dirty: false });
     sendTabs();
   },
   /** 화면에서 새로 만든 문서(이어붙이기·그림으로 만들기)의 이름. 열었던 파일과의 연결은 끊는다 (덮어쓰지 않게) */
@@ -354,7 +367,6 @@ const desktopOnly = async (feature) => {
   if (answer === "download") window.open(DOWNLOAD_URL, "_blank", "noopener");
 };
 
-const clipboardHint = () => toast(`브라우저에서는 ${MOD}+X · ${MOD}+C · ${MOD}+V 단축키로 잘라내기·복사·붙여넣기를 해요.`);
 
 const recentSubmenu = async () => {
   const list = await recentFiles();
@@ -420,9 +432,9 @@ const template = () => {
         { label: "실행 취소", hint: `${MOD}+Z`, onClick: send("edit:undo") },
         { label: "다시 실행", hint: isMac ? `Shift+${MOD}+Z` : `${MOD}+Y`, onClick: send("edit:redo") },
         { separator: true },
-        { label: "잘라내기", hint: `${MOD}+X`, onClick: clipboardHint },
-        { label: "복사", hint: `${MOD}+C`, onClick: clipboardHint },
-        { label: "붙여넣기", hint: `${MOD}+V`, onClick: clipboardHint },
+        { label: "잘라내기", hint: `${MOD}+X`, onClick: send("edit:cut") },
+        { label: "복사", hint: `${MOD}+C`, onClick: send("edit:copy") },
+        { label: "붙여넣기", hint: `${MOD}+V`, onClick: send("edit:paste") },
         { label: "복제", hint: `${MOD}+D`, onClick: send("edit:duplicate") },
         { label: "지우기", hint: "Delete", onClick: send("edit:delete") },
         { label: "모두 선택", hint: `${MOD}+A`, onClick: send("edit:selectAll") },
@@ -449,7 +461,7 @@ const template = () => {
         { separator: true },
         { label: "펜", hint: "P", onClick: send("tool:pen") },
         { label: "형광펜", hint: "H", onClick: send("tool:highlight") },
-        { label: "가리기 (흰 상자)", hint: "W", onClick: send("tool:cover") },
+        { label: "가리기", hint: "W", onClick: send("tool:cover") },
         { separator: true },
         { label: "사각형", hint: "R", onClick: send("tool:rect") },
         { label: "원", hint: "O", onClick: send("tool:ellipse") },
@@ -580,6 +592,49 @@ const carrying = carryFromFormer(putCarriedStamps).catch((error) => {
 });
 await Promise.race([carrying, new Promise((resolve) => setTimeout(resolve, 2500))]);
 createTab();
+
+/**
+ * 켤 때: 탭이 버려졌거나 브라우저가 멈춰서 저장하지 못한 문서가 이 브라우저에 자동 보관돼 있으면 다시 열지 묻는다.
+ * 다른 wepdf 창이 지금 고치는 문서(자물쇠가 살아 있는 것)는 건드리지 않는다. 문서는 이 브라우저 안에만 있고 서버로 가지 않는다.
+ */
+const RECOVERY_KEEP_DAYS = 14;
+const offerRecoveries = async () => {
+  // 창이 거의 같이 켜져도 한 창만 묻는다 (같은 문서가 두 탭으로 열리지 않게). 자물쇠를 못 쓰면 그대로 한다
+  if (navigator.locks?.request) return navigator.locks.request("wepdf-recover", { ifAvailable: true }, (lock) => (lock ? offerRecoveriesOnce() : undefined));
+  return offerRecoveriesOnce();
+};
+const offerRecoveriesOnce = async () => {
+  const live = await liveRecoveryIds();
+  if (!live) return;
+  const own = new Set(tabs.map((tab) => tab.bridge?.recoveryId).filter(Boolean));
+  const all = (await recoveries()).filter((entry) => !live.has(entry.id) && !own.has(entry.id));
+  // 오래 남은 보관(공용 PC에 남은 것 등)은 묻지 않고 지운다
+  for (const entry of all.filter((item) => Date.now() - item.time > RECOVERY_KEEP_DAYS * 86400000)) await removeRecovery(entry.id);
+  const left = all.filter((entry) => Date.now() - entry.time <= RECOVERY_KEEP_DAYS * 86400000 && entry.bytes?.length);
+  if (!left.length) return;
+  const list = left
+    .slice(0, 6)
+    .map((entry) => `- ${entry.name} (${new Date(entry.time).toLocaleString("ko-KR")})`)
+    .join("\n");
+  const answer = await askDialog({
+    message: `저장하지 않고 닫힌 문서가 ${left.length}개 있어요. 다시 열까요?`,
+    detail: `${list}${left.length > 6 ? "\n…" : ""}\n\n자동으로 보관해 둔 고친 내용을 새 탭으로 열어요. 이 브라우저 안에만 있어요. 저장하면 새 파일로 저장해요.`,
+    buttons: [
+      { id: "open", label: "다시 열기", primary: true },
+      { id: "discard", label: "버리기" },
+      { id: "later", label: "나중에" },
+    ],
+    cancelId: "later",
+  });
+  if (answer === "later") return;
+  for (const entry of left) {
+    if (answer === "open") openDoc({ kind: "pdf", name: /\.pdf$/i.test(entry.name) ? entry.name : `${entry.name}.pdf`, bytes: entry.bytes, handle: null, recovered: true, recoveredFrom: entry.id }, activeTab());
+    // 열기는 새 탭이 처음 자동 보관을 마친 뒤에야 옛 보관을 지운다 (그 사이에 멈춰도 잃지 않게)
+    else await removeRecovery(entry.id);
+  }
+  focusActive();
+};
+offerRecoveries().catch(() => {});
 carrying.then((carried) => {
   if (!carried || (!carried.stamps && !carried.recent)) return null;
   const details = [];

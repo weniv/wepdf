@@ -72,6 +72,10 @@ export const cutToBudget = (text) => {
 };
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "release"]);
 const SUFFIX = "AI 수정";
+/** 숫자거나 숫자 글("12.5")인가. null·빈 글자·공백은 Number()가 0으로 읽어 쪽 모서리에 놓이므로 값이 없는 것으로 본다 */
+const isNumeric = (value) => (typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)));
+/** AI가 만든 '이름 (AI 수정).pdf'·'이름 (AI 수정 2).pdf' 사본인가 */
+const AI_COPY = /\s*\(AI 수정(?: \d+)?\)\.pdf$/i;
 
 export class ToolError extends Error {}
 
@@ -705,9 +709,17 @@ ${PNG_HINT}`);
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) {
           if (!SKIP_DIRS.has(entry.name)) visit(full, depth + 1);
-        } else if (entry.isFile() && isPdfPath(entry.name)) files.push(full);
+        } else if (entry.isFile() && isPdfPath(entry.name)) {
+          // AI가 만든 사본은 원본이 같은 폴더에 있으면 목록·찾기에서 접는다 (같은 결과가 되풀이되지 않게). 이름을 직접 주면 열 수 있다
+          if (AI_COPY.test(entry.name) && fs.existsSync(path.join(dir, entry.name.replace(AI_COPY, ".pdf")))) {
+            files.omitted += 1;
+            continue;
+          }
+          files.push(full);
+        }
       }
     };
+    files.omitted = 0;
     for (const dir of dirs) visit(dir, 0);
     return files;
   };
@@ -808,6 +820,7 @@ ${PNG_HINT}`);
         spend(used, line);
         shown += 1;
       }
+      if (files.omitted) lines.push(`(AI 수정 사본 ${files.omitted}개는 원본이 있어 접었어요. 이름을 직접 주면 열 수 있어요)`);
       if (start > 1 || shown < files.length) lines.push(`(${start}~${shown}번째 PDF${files.length < limit ? ` / 전체 ${files.length}개` : ""})`);
       if (shown < files.length) lines.push(`… 목록이 길어서 ${shown}번째까지만 보였어요. 이어 보려면 from: ${shown + 1}로 다시 부르거나 folder로 좁혀 주세요.`);
       else if (files.length >= limit) lines.push(`… ${limit}번째까지만 찾았어요. folder로 좁혀 주세요.`);
@@ -950,7 +963,8 @@ ${PNG_HINT}`);
           skipped.push(`${path.basename(file)} (${error.message.split("\n")[0].slice(0, 80)})`);
         }
       }
-      const skippedNote = skipped.length ? `\n열지 못해 건너뛴 파일 ${skipped.length}개: ${skipped.slice(0, 10).join(", ")}${skipped.length > 10 ? " …" : ""}` : "";
+      const copiesNote = files.omitted ? `\n(AI 수정 사본 ${files.omitted}개는 원본이 있어 찾지 않았어요. 사본에서 찾으려면 path로 주세요)` : "";
+      const skippedNote = copiesNote + (skipped.length ? `\n열지 못해 건너뛴 파일 ${skipped.length}개: ${skipped.slice(0, 10).join(", ")}${skipped.length > 10 ? " …" : ""}` : "");
       if (!hits) return `'${query}'을(를) 찾지 못했어요 (${files.length}개 파일).${skippedNote}`;
       const limitNote = full ? `\n… ${hits}곳까지만 보였어요. path나 folder로 좁혀 주세요.` : "";
       const filesNote = !input && files.length >= MAX_SEARCH_FILES ? `\n(파일이 많아 처음 ${MAX_SEARCH_FILES}개만 찾았어요. folder로 좁혀 주세요.)` : "";
@@ -1028,7 +1042,7 @@ ${PNG_HINT}`);
       if (size !== undefined && !(Number(size) >= 4 && Number(size) <= 200)) throw new ToolError("size: 4~200 사이의 글자 크기(pt)를 주세요.");
       if (width !== undefined && !(Number(width) >= 10 && Number(width) <= 5000)) throw new ToolError("width: 줄 바꿈할 너비 10~5000pt를 주세요 (칸 너비).");
       if (lineHeight !== undefined && !(Number(lineHeight) >= 0.8 && Number(lineHeight) <= 4)) throw new ToolError("line_height: 줄 간격은 글자 크기의 0.8~4배로 주세요 (기본 1.3).");
-      if (!afterText && (!Number.isFinite(Number(x)) || !Number.isFinite(Number(y)))) {
+      if (!afterText && (!isNumeric(x) || !isNumeric(y))) {
         throw new ToolError("x, y: 글 상자 왼쪽 위 자리(pt)를 주세요. read_pdf_text의 positions로 자리를 볼 수 있어요. 칸 이름 글(예: \"성명\") 바로 오른쪽에 넣으려면 after_text를 쓰세요.");
       }
       return withPdfs([file], async ([doc]) => {
@@ -1124,7 +1138,7 @@ ${PNG_HINT}`);
           if (!page) throw new ToolError(`'${atText}'을(를) ${number ? `${number}쪽에서` : "PDF에서"} 찾지 못했어요.${nearHint(await nearText(doc, candidates, atText))}`);
         } else {
           page = pageAt(doc, number);
-          if (!Number.isFinite(Number(x)) || !Number.isFinite(Number(y))) throw new ToolError("x, y(도장 왼쪽 위 자리, pt) 또는 at_text(그 글 위에 찍기)를 주세요.");
+          if (!isNumeric(x) || !isNumeric(y)) throw new ToolError("x, y(도장 왼쪽 위 자리, pt) 또는 at_text(그 글 위에 찍기)를 주세요.");
           box = { x: Number(x), y: Number(y), w, h };
         }
         const placed = clampBox(box, displaySize(page));
@@ -1174,10 +1188,10 @@ ${PNG_HINT}`);
       if (!(alpha >= 0.05 && alpha <= 1)) throw new ToolError("opacity: 0.05~1 사이로 주세요 (기본 1).");
       const isLine = shape === "line" || shape === "arrow";
       if (isLine) {
-        if (![x, y, x2, y2].every((value) => Number.isFinite(Number(value)))) throw new ToolError("선·화살표는 시작점 x, y와 끝점 x2, y2(pt, 쪽 왼쪽 위가 0)를 주세요.");
+        if (![x, y, x2, y2].every((value) => isNumeric(value))) throw new ToolError("선·화살표는 시작점 x, y와 끝점 x2, y2(pt, 쪽 왼쪽 위가 0)를 주세요.");
         if (!(strokeWidth > 0)) throw new ToolError("line_width: 선·화살표는 0보다 굵게 주세요.");
       } else {
-        if (![x, y, width, height].every((value) => Number.isFinite(Number(value)))) throw new ToolError("사각형·원은 왼쪽 위 x, y와 width, height(pt, 쪽 왼쪽 위가 0)를 주세요.");
+        if (![x, y, width, height].every((value) => isNumeric(value))) throw new ToolError("사각형·원은 왼쪽 위 x, y와 width, height(pt, 쪽 왼쪽 위가 0)를 주세요.");
         if (!(Number(width) > 0 && Number(height) > 0)) throw new ToolError("width, height는 0보다 크게 주세요.");
         if (!fill && !(strokeWidth > 0)) throw new ToolError("선(line_width)도 채우기(fill)도 없으면 아무것도 보이지 않아요.");
       }
@@ -1212,11 +1226,11 @@ ${PNG_HINT}`);
       const rows = Array.isArray(series) ? series : null;
       if (!rows?.length || rows.length > 6) throw new ToolError('series: 계열 1~6개의 배열을 주세요. 예: [{"name":"매출","values":[10,20,15]}]');
       for (const row of rows) {
-        if (!Array.isArray(row?.values) || row.values.length !== labels.length || !row.values.every((value) => Number.isFinite(Number(value)))) {
+        if (!Array.isArray(row?.values) || row.values.length !== labels.length || !row.values.every((value) => isNumeric(value))) {
           throw new ToolError(`series의 values는 labels(${labels.length}개)와 같은 개수의 숫자 배열이어야 해요: ${JSON.stringify(row?.name ?? "")}`);
         }
       }
-      if (![x, y].every((value) => Number.isFinite(Number(value)))) throw new ToolError("x, y: 차트 왼쪽 위 자리(pt)를 주세요.");
+      if (![x, y].every((value) => isNumeric(value))) throw new ToolError("x, y: 차트 왼쪽 위 자리(pt)를 주세요.");
       if (!(Number(width) >= 120 && Number(width) <= 2000 && Number(height) >= 90 && Number(height) <= 2000)) throw new ToolError("width는 120~2000pt, height는 90~2000pt로 주세요 (기본 360×240).");
       if (!(Number(size) >= 6 && Number(size) <= 24)) throw new ToolError("size: 글자 크기 6~24pt를 주세요 (기본 10).");
       if (colors !== undefined && !(Array.isArray(colors) && colors.every((value) => COLOR.test(value)))) throw new ToolError('colors: "#1c4ed8" 모양의 색 배열을 주세요.');
@@ -1471,10 +1485,21 @@ ${PNG_HINT}`);
           if (!match.exact && info?.reason !== "invisible") fontNotes.add(info?.font ? `원래 글꼴 '${info.font}'은(는) 앱에 없어 '${fontOf(match.key).label}' 글꼴로 썼어요` : `원래 글꼴을 알아내지 못해 '${fontOf(match.key).label}' 글꼴로 썼어요`);
           const nextText = replaceIn(segment.text);
           const layout = layoutText({ ...style, text: nextText || " " });
-          const R = totalRotation(page);
           const cover = displayBoxOf(page, segment.cover);
-          const anchor = R === 0 ? { x: segment.left, y: segment.baseline - layout.lines[0].y } : { x: cover.x, y: cover.y };
-          const text = { id: newId(), type: "text", text: nextText, ...style, lines: layout.lines, ...newItemPlace(page, { x: anchor.x, y: anchor.y, w: layout.nw, h: layout.nh }) };
+          // 읽은 줄(segment)은 돌리지 않은 쪽(기본 틀)에서 가로로 놓인 글이다. 새 글도 기본 틀의 같은 자리에 rot 0으로 놓아야
+          // 쪽이 돌려져 있어도 원래 줄과 같은 방향으로 남는다 (화면 틀 기준으로 놓으면 돌린 쪽에서 가로 상자가 된다)
+          const text = {
+            id: newId(),
+            type: "text",
+            text: nextText,
+            ...style,
+            lines: layout.lines,
+            cx: segment.left + layout.nw / 2,
+            cy: segment.baseline - layout.lines[0].y + layout.nh / 2,
+            nw: layout.nw,
+            nh: layout.nh,
+            rot: 0,
+          };
           const how = info?.editable ? "원래 글자를 지우고 같은 자리에 다시 씀" : info?.reason === "invisible" ? "스캔한 글자라 흰 상자로 가리고 다시 씀" : "바로 지울 수 없는 글자라 흰 상자로 가리고 다시 씀";
           if (info?.editable) {
             page.erase = [...(page.erase || []), { id: newId("e"), rect: segment.cover }];

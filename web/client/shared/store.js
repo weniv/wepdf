@@ -1,9 +1,10 @@
 // 이 브라우저에 남겨 두는 것: 도장 목록, 최근 파일 (IndexedDB). 데스크톱의 사용자 데이터 폴더(stamps/, settings.json) 대신이다.
 // 서버에는 올리지 않는다. 브라우저·컴퓨터가 바뀌면 따로다.
+import { recoveryToDrop } from "./recoveryLimit.js";
 import sampleStampUrl from "../../../desktop/samples/견본-도장.png?url";
 
 const DB_NAME = "wenote-pdf";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const MAX_STAMPS = 40;
 const MAX_STAMP_BYTES = 20 * 1024 * 1024;
 const MAX_RECENT = 10;
@@ -19,8 +20,20 @@ const openDb = () => {
         if (!db.objectStoreNames.contains("stamps")) db.createObjectStore("stamps", { keyPath: "id" });
         if (!db.objectStoreNames.contains("recent")) db.createObjectStore("recent", { keyPath: "id" });
         if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta");
+        // 자동 보관: 고치던 문서(다시 고칠 수 있는 PDF)를 이 브라우저 안에만 둔다
+        if (!db.objectStoreNames.contains("recovery")) db.createObjectStore("recovery", { keyPath: "id" });
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        // 다른 탭이 새 판으로 올리려 하면 이 연결을 닫아 길을 터 준다 (닫지 않으면 그 탭의 저장소 호출이 멈춘다)
+        db.onversionchange = () => {
+          db.close();
+          opening = null;
+        };
+        resolve(db);
+      };
+      // 옛 판 탭이 연결을 쥐고 있으면 올리기가 그 탭이 닫힐 때까지 기다린다
+      request.onblocked = () => console.warn("[wepdf] 다른 탭이 옛 판 저장소를 쓰고 있어 기다려요. 그 탭을 닫거나 새로 고쳐 주세요.");
       request.onerror = () => reject(request.error);
     });
     opening.catch(() => {
@@ -182,6 +195,47 @@ export const rememberRecent = async (handle) => {
 
 export const removeRecent = (id) => run("recent", "readwrite", (store) => store.delete(id)).catch(() => {});
 export const clearRecent = () => run("recent", "readwrite", (store) => store.clear()).catch(() => {});
+
+// ── 자동 보관 (고치던 문서. 탭이 버려지거나 브라우저가 멈춰도 다음에 되살린다. 이 브라우저 안에만 있고 서버로 가지 않는다) ──
+
+/** { id, name, time, bytes } */
+export const saveRecovery = async (entry) => {
+  await run("recovery", "readwrite", (store) => done(store.put(entry)));
+  // 합계 한도를 넘으면 오래된 보관부터 지운다
+  // 보관 전체를 한꺼번에 메모리로 올리지 않도록 커서로 하나씩 읽어 id·시각·크기만 모은다
+  const all = await run("recovery", "readonly", (store) => new Promise((resolve, reject) => {
+    const found = [];
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return resolve(found);
+      const value = cursor.value;
+      found.push({ id: value.id, time: value.time, size: value.bytes?.length || value.bytes?.byteLength || 0 });
+      cursor.continue();
+    };
+    request.onerror = () => reject(request.error);
+  })).catch(() => []);
+  for (const id of recoveryToDrop(all, entry.id)) await removeRecovery(id);
+};
+export const removeRecovery = (id) => run("recovery", "readwrite", (store) => store.delete(id)).catch(() => {});
+export const recoveries = async () => {
+  try {
+    return (await getAll("recovery")).sort((x, y) => y.time - x.time);
+  } catch {
+    return [];
+  }
+};
+/** 자동 보관한 문서를 가진 문서 화면의 표시. 문서 화면이 사는 동안 이 이름의 자물쇠를 쥔다 (꺼지면 풀려, 남은 보관을 알아본다) */
+export const recoveryLockName = (id) => `wepdf-doc-${id}`;
+/** 아직 살아 있는 문서 화면의 보관 id 목록. 알 수 없으면 null */
+export const liveRecoveryIds = async () => {
+  try {
+    const state = await navigator.locks.query();
+    return new Set((state.held || []).map((lock) => lock.name).filter((name) => name?.startsWith("wepdf-doc-")).map((name) => name.slice("wepdf-doc-".length)));
+  } catch {
+    return null;
+  }
+};
 
 // ── 설정 (localStorage. 데스크톱 settings.json의 keepEditable·showThumbnails) ──
 

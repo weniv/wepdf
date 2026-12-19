@@ -124,7 +124,14 @@ const sendText = (res, status, text) => {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
-    const pathname = decodeURIComponent(url.pathname);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      // 깨진 퍼센트 주소(%E0%A4%A 등)는 서버 오류가 아니라 잘못된 요청이다
+      sendText(res, 400, "Bad request");
+      return;
+    }
     // 문서를 받는 곳은 없다. GET·HEAD만 (요청 본문은 읽지 않고 버린다)
     if (req.method !== "GET" && req.method !== "HEAD") {
       req.resume();

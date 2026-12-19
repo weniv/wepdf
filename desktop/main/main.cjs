@@ -13,7 +13,7 @@ const { buildMenu } = require("./menu.cjs");
 const { waitForPrintResources } = require("./printReady.cjs");
 const { createSettings } = require("./settings.cjs");
 const { createStampStore } = require("./stamps.cjs");
-const { describeSaveError, isImagePath, isPdfPath, readImage, readPdf, writeFileSafely, IMAGE_EXTENSIONS } = require("./pdfFiles.cjs");
+const { changedOnDisk, hashOf, describeSaveError, diskStamp, stampChanged, isImagePath, isPdfPath, readImage, readPdf, writeFileSafely, IMAGE_EXTENSIONS } = require("./pdfFiles.cjs");
 const { PDFDocument } = require("pdf-lib");
 const { buildPdf } = require("../pdf/buildPdf.cjs");
 const { loadPdf, SAVE_OPTIONS } = require("../pdf/pdfLib.cjs");
@@ -497,6 +497,9 @@ const loadDocInto = (state, doc) => {
   // (원본의 보안 설정·서명을 모르게 없애지 않게)
   state.saveAsFirst = !!(doc.pdf?.unlocked || doc.pdf?.signed);
   state.recovered = !!doc.recovered;
+  // 열 때의 파일 모습: 저장할 때 그 사이 다른 프로그램이 파일을 바꿨는지 본다
+  state.diskStamp = state.filePath && !doc.recovered ? doc.pdf?.diskStamp || diskStamp(state.filePath) : null;
+  state.diskHash = state.filePath && !doc.recovered ? doc.pdf?.diskHash || null : null;
   if (doc.pdf) {
     const source = addSource(state, { name: doc.filePath ? path.basename(doc.filePath) : doc.name || "문서.pdf", ...doc.pdf });
     state.primary = source.id;
@@ -1360,9 +1363,13 @@ const buildForSave = async (state, { pages, images = {}, forms = null, title, pa
   const sources = new Map([...state.sources].map(([id, source]) => [id, source.bytes]));
   let formReport = null;
   let redaction = null;
+  let unsupported = [];
   const bytes = await buildPdf({
     sources,
     primary: state.primary,
+    onUnsupported: (chars) => {
+      unsupported = chars;
+    },
     pages,
     images,
     // 앱 화면에서 써넣은 양식 칸 값 (처음 연 PDF의 양식에 넣는다)
@@ -1385,7 +1392,7 @@ const buildForSave = async (state, { pages, images = {}, forms = null, title, pa
   // ('암호 빼고 저장'만 그 파일을 암호 없이 쓴다)
   const lock = saveLock.lockFor({ password, lockPassword: state.lockPassword, plain });
   const output = lock ? await encryptPdf(bytes, { password: lock }) : bytes;
-  return { output, lock, formReport, redaction };
+  return { output, lock, formReport, redaction, unsupported };
 };
 
 const safeFileBase = (name, fallback) => String(name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").slice(0, 120) || fallback;
@@ -1439,10 +1446,33 @@ ipcMain.handle("doc:save", async (event, { pages, images = {}, forms = null, sav
     if (result.canceled || !result.filePath) return null;
     target = /\.pdf$/i.test(result.filePath) ? result.filePath : `${result.filePath}.pdf`;
   }
+  // 열어 둔 사이 다른 프로그램이 이 파일을 바꿨으면 덮어쓰기 전에 묻는다
+  if (!copyOnly && target && target === state.filePath && !saveAs && !state.saveAsFirst && (await changedOnDisk(state.diskStamp, state.diskHash, target))) {
+    const { response } = await dialog.showMessageBox(state.win, {
+      type: "warning",
+      message: "다른 프로그램이 이 파일을 바꿨어요.",
+      detail: "wepdf에서 연 뒤에 파일이 달라졌어요. 그대로 저장하면 그 바뀐 내용이 사라져요.",
+      buttons: ["다른 이름으로 저장", "덮어쓰기", "취소"],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+    });
+    if (response === 2) return null;
+    if (response === 0) {
+      const baseName = suggestedName || displayName(state).replace(/\.pdf$/i, "");
+      const result = await dialog.showSaveDialog(state.win, {
+        title: "다른 이름으로 저장",
+        defaultPath: path.join(path.dirname(target), `${baseName}.pdf`),
+        filters: PDF_FILTERS,
+      });
+      if (result.canceled || !result.filePath) return null;
+      target = /\.pdf$/i.test(result.filePath) ? result.filePath : `${result.filePath}.pdf`;
+    }
+  }
   // 암호를 뺀 채로 원래 파일을 덮어쓰지 않는다 (잠긴 원본이 모르게 풀리지 않게)
   if (plain && samePath(target, state.filePath)) return { error: saveLock.SAME_FILE };
   try {
-    const { output, lock, formReport, redaction } = await buildForSave(state, { pages, images, forms, title: path.parse(target).name, password, plain, redactedText });
+    const { output, lock, formReport, redaction, unsupported } = await buildForSave(state, { pages, images, forms, title: path.parse(target).name, password, plain, redactedText });
     await writeFileSafely(target, output);
     if (!copyOnly) {
       if (lock && lock !== state.lockPassword) {
@@ -1453,11 +1483,13 @@ ipcMain.handle("doc:save", async (event, { pages, images = {}, forms = null, sav
       state.recovered = false;
       state.saveAsFirst = false;
       state.filePath = target;
+      state.diskStamp = diskStamp(target);
+      state.diskHash = hashOf(output);
       state.name = null;
       rememberRecent(target);
       updateTitle(state);
     }
-    return { filePath: target, name: path.basename(target), size: output.length, encrypted: !!lock, plain: !!plain, formProblems: formReport?.problems || [], redaction };
+    return { filePath: target, name: path.basename(target), size: output.length, encrypted: !!lock, plain: !!plain, formProblems: formReport?.problems || [], unsupported, redaction };
   } catch (error) {
     console.error("[wepdf] 저장 실패", error);
     return { error: describeSaveError(error) };

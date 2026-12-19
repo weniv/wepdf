@@ -121,7 +121,7 @@ const buildMenu = ({ recentFiles, keepEditable, showThumbnails, claudeConnected 
         { type: "separator" },
         { label: "펜", ...hint("P"), click: send("tool:pen") },
         { label: "형광펜", ...hint("H"), click: send("tool:highlight") },
-        { label: "가리기 (흰 상자)", ...hint("W"), click: send("tool:cover") },
+        { label: "가리기", ...hint("W"), click: send("tool:cover") },
         { type: "separator" },
         { label: "사각형", ...hint("R"), click: send("tool:rect") },
         { label: "원", ...hint("O"), click: send("tool:ellipse") },

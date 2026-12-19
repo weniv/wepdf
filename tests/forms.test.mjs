@@ -265,3 +265,50 @@ test("독립 검토 뒤: 켜짐 이름이 소문자 #xx로 적힌 체크·하나
   assert.equal(values["동의"], true);
   assert.equal(values.answer, "Non");
 });
+
+test("여러 쪽에 걸친 하나 고르기 칸에서 일부 쪽만 남겨도 고른 값을 맞게 읽고 쓴다 (/Opt와 조각 짝 맞춤)", async () => {
+  const doc = await PDFDocument.create();
+  const pages = [doc.addPage([300, 300]), doc.addPage([300, 300]), doc.addPage([300, 300])];
+  const group = doc.getForm().createRadioGroup("pick");
+  ["yes", "no", "maybe"].forEach((option, index) => group.addOptionToPage(option, pages[index], { x: 50, y: 200, width: 14, height: 14 }));
+  group.select("no");
+  const source = new Uint8Array(await doc.save());
+  const keep = (indexes) => buildPdf({ sources: new Map([["a", source]]), primary: "a", pages: indexes.map((index) => ({ src: "a", index, rotate: 0, view: [0, 0, 300, 300] })) });
+  // 쪽 1·3(yes·maybe)을 지우고 no만 남김
+  const only = await loadPdf(await keep([1]));
+  const field = readFields(only).find((entry) => entry.name === "pick");
+  assert.deepEqual(field.options, ["no"]);
+  assert.equal(field.value, "no");
+  // 고르지 않은 쪽을 지우고 no가 있는 쪽은 남겨도 같다 (쪽 2·3 남김)
+  const tail = readFields(await loadPdf(await keep([1, 2]))).find((entry) => entry.name === "pick");
+  assert.deepEqual(tail.options, ["no", "maybe"]);
+  assert.equal(tail.value, "no");
+  // fill_form으로 남은 것을 고를 수 있다
+  const target = await loadPdf(await keep([1, 2]));
+  const result = fillFields(target, { pick: "maybe" });
+  assert.deepEqual(result.problems || [], []);
+  assert.equal(readFields(target).find((entry) => entry.name === "pick").value, "maybe");
+});
+
+test("3차: 일부 쪽만 남긴 하나 고르기 칸은 켜짐 상태 이름과 /V를 0부터 다시 매겨 /Opt와 맞는다", async () => {
+  const { PDFName, PDFArray, PDFDict } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  const pages = [doc.addPage([300, 300]), doc.addPage([300, 300]), doc.addPage([300, 300])];
+  const group = doc.getForm().createRadioGroup("pick");
+  ["yes", "no", "maybe"].forEach((option, index) => group.addOptionToPage(option, pages[index], { x: 50, y: 200, width: 14, height: 14 }));
+  group.select("no");
+  const source = new Uint8Array(await doc.save());
+  const out = await loadPdf(await buildPdf({ sources: new Map([["a", source]]), primary: "a", pages: [1, 2].map((index) => ({ src: "a", index, rotate: 0, view: [0, 0, 300, 300] })) }));
+  const fieldDict = out.getForm().getRadioGroup("pick").acroField.dict;
+  const opt = out.context.lookup(fieldDict.get(PDFName.of("Opt")));
+  assert.equal(opt.size(), 2);
+  const kids = out.context.lookup(fieldDict.get(PDFName.of("Kids"))).asArray().map((ref) => out.context.lookup(ref));
+  const states = kids.map((kid) => {
+    const normal = out.context.lookup(out.context.lookup(kid.get(PDFName.of("AP"))).get(PDFName.of("N")));
+    return normal.keys().map((key) => key.decodeText()).filter((key) => key !== "Off");
+  });
+  assert.deepEqual(states, [["0"], ["1"]]);
+  assert.equal(fieldDict.get(PDFName.of("V")).decodeText(), "0");
+  assert.equal(kids[0].get(PDFName.of("AS")).decodeText(), "0");
+  assert.equal(kids[1].get(PDFName.of("AS")).decodeText(), "Off");
+});

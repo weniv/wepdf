@@ -143,7 +143,7 @@ npm run check:claude-code     # Claude Code 등록 상태 (-- --call: 실제 cla
 ## 웹 버전
 
 브라우저에서 쓰는 버전이 `web/`에 있습니다. 화면과 PDF 엔진은 데스크톱과 같은 코드를 쓰고, PDF 엔진은 브라우저 안(Web Worker)에서 돕니다.
-**문서는 서버로 보내지 않습니다**: 서버는 화면·글꼴·wasm 같은 정적 파일만 내줍니다. 자세한 것은 [web/README.md](web/README.md).
+**문서는 서버로 보내지 않습니다**: 서버는 화면·글꼴·wasm 같은 정적 파일만 내줍니다. 다만 고치던 문서는 멈춤에 대비해 이 브라우저의 저장소(IndexedDB)에 자동 보관하고(암호를 푼 문서·100MB가 넘는 문서는 제외, 14일 뒤 지움), 저장하거나 닫으면 지웁니다. 공용 PC에서는 저장하고 탭을 닫아 주세요. 자세한 것은 [web/README.md](web/README.md).
 
 ```bash
 npm run web:dev    # 개발 (Vite)

@@ -307,3 +307,189 @@ test("고친 쪽이 있어도 객체 스트림으로 묶어 저장하고, 다시
   const plain = await buildPdf({ sources: new Map([["a", source]]), primary: "a", pages: pages.map((page) => ({ ...page, items: [] })) });
   assert.ok(saved.length < plain.length + 30000, `${saved.length} vs ${plain.length}`);
 });
+
+// ── 지운 쪽을 가리키는 것 걷어 내기 (양식 칸 값·책갈피·링크) ──
+const makeLinkedPdf = async () => {
+  const doc = await PDFDocument.create();
+  const p1 = doc.addPage([300, 300]);
+  const p2 = doc.addPage([300, 300]);
+  const p3 = doc.addPage([300, 300]);
+  const form = doc.getForm();
+  const ssn = form.createTextField("ssn");
+  ssn.setText("900101-1234567");
+  ssn.addToPage(p1, { x: 10, y: 10, width: 100, height: 20 });
+  const keep = form.createTextField("keepme");
+  keep.setText("stays");
+  keep.addToPage(p2, { x: 10, y: 10, width: 100, height: 20 });
+  const { context } = doc;
+  const outline = (title, page, extra = {}) => context.register(context.obj({ Title: title, Dest: [page.ref, "Fit"], ...extra }));
+  const a = outline("SECRETBM", p1);
+  const b = outline("KEEPBM", p2);
+  const childOfA = outline("CHILDBM", p3);
+  const root = context.register(context.obj({ Type: "Outlines" }));
+  context.lookup(a).set(PDFName.of("Parent"), root);
+  context.lookup(b).set(PDFName.of("Parent"), root);
+  context.lookup(childOfA).set(PDFName.of("Parent"), a);
+  context.lookup(a).set(PDFName.of("First"), childOfA);
+  context.lookup(a).set(PDFName.of("Last"), childOfA);
+  context.lookup(a).set(PDFName.of("Count"), context.obj(1));
+  context.lookup(a).set(PDFName.of("Next"), b);
+  context.lookup(b).set(PDFName.of("Prev"), a);
+  context.lookup(root).set(PDFName.of("First"), a);
+  context.lookup(root).set(PDFName.of("Last"), b);
+  context.lookup(root).set(PDFName.of("Count"), context.obj(3));
+  doc.catalog.set(PDFName.of("Outlines"), root);
+  // 2쪽의 링크가 1쪽을 가리킨다
+  const link = context.register(context.obj({ Type: "Annot", Subtype: "Link", Rect: [0, 0, 20, 20], Dest: [p1.ref, "Fit"] }));
+  p2.node.set(PDFName.of("Annots"), context.obj([...(p2.node.Annots()?.asArray() || []), link]));
+  return doc.save();
+};
+const rawText = (bytes) => Buffer.from(bytes).toString("latin1");
+
+test("쪽을 빼고 저장하면 빠진 쪽의 양식 칸 값·책갈피가 파일에 남지 않는다", async () => {
+  const source = await makeLinkedPdf();
+  const sources = new Map([["a", source]]);
+  const pages = [{ src: "a", index: 1, rotate: 0, view: view(300, 300) }];
+  const saved = await buildPdf({ sources, primary: "a", pages, keepEditable: false });
+  const out = await PDFDocument.load(saved);
+  assert.equal(out.getPageCount(), 1);
+  const names = out.getForm().getFields().map((f) => f.getName());
+  assert.deepEqual(names, ["keepme"]);
+  const outlines = out.catalog.lookup(PDFName.of("Outlines"));
+  const titles = [];
+  let ref = outlines.get(PDFName.of("First"));
+  while (ref) {
+    const item = out.context.lookup(ref);
+    titles.push(item.lookup(PDFName.of("Title")).decodeText());
+    ref = item.get(PDFName.of("Next"));
+  }
+  assert.deepEqual(titles, ["KEEPBM"]);
+  assert.equal(outlines.lookup(PDFName.of("Count")).asNumber(), 1);
+  // 파일 어디에도 지운 쪽의 값·제목이 없다 (객체 스트림은 풀어서 본다)
+  const reopened = rawText(await (await PDFDocument.load(saved)).save({ useObjectStreams: false }));
+  assert.ok(!reopened.includes("900101-1234567"));
+  assert.ok(!reopened.includes("SECRETBM") && !reopened.includes("CHILDBM"));
+  // 지운 쪽으로 가던 링크는 목적지가 빠진다
+  const annot = out.getPage(0).node.Annots().lookup(0);
+  assert.equal(annot.get(PDFName.of("Dest")), undefined);
+});
+
+test("모든 쪽을 그대로 두면 양식·책갈피를 건드리지 않는다", async () => {
+  const source = await makeLinkedPdf();
+  const pages = [0, 1, 2].map((index) => ({ src: "a", index, rotate: 0, view: view(300, 300) }));
+  const out = await PDFDocument.load(await buildPdf({ sources: new Map([["a", source]]), primary: "a", pages }));
+  assert.deepEqual(out.getForm().getFields().map((f) => f.getName()).sort(), ["keepme", "ssn"]);
+});
+
+test("처음 연 PDF의 쪽을 하나도 쓰지 않으면 그 문서의 제목·양식을 남기지 않는다", async () => {
+  const a = await PDFDocument.create();
+  a.addPage([300, 300]).drawText("A");
+  a.setTitle("SECRET-TITLE-A");
+  a.getForm().createTextField("secretField").addToPage(a.getPage(0), { x: 10, y: 10, width: 50, height: 20 });
+  const sources = new Map([
+    ["a", await a.save()],
+    ["b", await makePdf({ sizes: [[300, 300]], label: "B" })],
+  ]);
+  const saved = await buildPdf({ sources, primary: "a", pages: [{ src: "b", index: 0, rotate: 0, view: view(300, 300) }], keepEditable: false });
+  const out = await PDFDocument.load(saved, { updateMetadata: false });
+  assert.notEqual(out.getTitle(), "SECRET-TITLE-A");
+  assert.equal(out.getForm().getFields().length, 0);
+});
+
+test("쪽을 복제하거나 다른 PDF에서 끼워도 양식 칸이 등록되고 같은 이름의 한 칸으로 묶인다", async () => {
+  const make = async (fieldName) => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 300]);
+    const form = doc.getForm();
+    const text = form.createTextField(fieldName);
+    text.setText("hello");
+    text.addToPage(page, { x: 10, y: 10, width: 100, height: 20 });
+    const check = form.createCheckBox("agree");
+    check.addToPage(page, { x: 10, y: 50, width: 20, height: 20 });
+    return doc.save();
+  };
+  const sources = new Map([
+    ["a", await make("name1")],
+    ["b", await make("other")],
+  ]);
+  const pages = [
+    { src: "a", index: 0, rotate: 0, view: view(300, 300) },
+    { src: "a", index: 0, rotate: 0, view: view(300, 300) },
+    { src: "b", index: 0, rotate: 0, view: view(300, 300) },
+  ];
+  const saved = await buildPdf({ sources, primary: "a", pages, forms: { name1: "changed", agree: true }, keepEditable: false });
+  const out = await PDFDocument.load(saved);
+  const fields = out.getForm().getFields();
+  const byName = Object.fromEntries(fields.map((f) => [f.getName(), f]));
+  assert.deepEqual(Object.keys(byName).sort(), ["agree", "agree_2", "name1", "other"].sort());
+  // 복제한 쪽의 조각도 같은 칸에 속해 값이 두 쪽 모두에 들어간다
+  assert.equal(byName.name1.acroField.getWidgets().length, 2);
+  assert.equal(byName.agree.acroField.getWidgets().length, 2);
+  // 다른 PDF에서 끼운 쪽의 같은 이름 칸(agree)은 먼저 있던 칸에 묶이지 않고 이름만 바뀌어 따로 남는다
+  assert.equal(byName.agree_2.acroField.getWidgets().length, 1);
+  assert.equal(byName.agree_2.isChecked(), false);
+  assert.equal(byName.name1.getText(), "changed");
+  assert.equal(byName.agree.isChecked(), true);
+  // 다른 PDF에서 끼운 쪽의 칸(other)도 양식 칸으로 읽힌다
+  assert.equal(byName.other.getText(), "hello");
+  // 저장했다 다시 읽어도 칸이 그대로다
+  const again = await PDFDocument.load(await buildPdf({ sources: new Map([["x", saved]]), primary: "x", pages: [0, 1, 2].map((index) => ({ src: "x", index, rotate: 0, view: view(300, 300) })), keepEditable: false }));
+  assert.equal(again.getForm().getFields().length, 4);
+});
+
+test("글꼴에 없는 글자(이모지)만 든 글 상자도 저장이 되고, 섞여 있으면 있는 글자만 그리며 알린다", async () => {
+  const source = await makePdf({ sizes: [[300, 300]] });
+  const sources = new Map([["a", source]]);
+  const only = textItem({ id: "e1", text: "😀👍", lines: [{ text: "😀👍\u200b", x: 0, y: 18 }] });
+  let skipped = null;
+  const saved = await buildPdf({ sources, primary: "a", pages: [{ src: "a", index: 0, rotate: 0, view: view(300, 300), items: [only] }], onUnsupported: (chars) => (skipped = chars) });
+  assert.deepEqual(skipped.sort(), ["👍", "😀"].sort());
+  assert.equal((await readPdf(saved)).length, 1);
+  // 다른 글 상자가 같은 글꼴로 있어도 저장되고, 섞인 글에서는 글꼴에 있는 글자만 남는다
+  const mixed = textItem({ id: "e2", text: "가😀나", lines: [{ text: "가😀나", x: 0, y: 18 }] });
+  const out = await readPdf(await buildPdf({ sources, primary: "a", pages: [{ src: "a", index: 0, rotate: 0, view: view(300, 300), items: [only, mixed] }] }));
+  assert.ok(out[0].texts.map((t) => t.str).join("").includes("가나"));
+});
+
+test("쪽을 복제하면 이름이 계층인 칸(person.first)도 한 칸으로 묶이고 저장했다 다시 열어도 같다", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([300, 300]);
+  const form = doc.getForm();
+  form.createTextField("person.first").addToPage(page, { x: 10, y: 10, width: 100, height: 20 });
+  form.createTextField("person.last").addToPage(page, { x: 10, y: 50, width: 100, height: 20 });
+  const source = await doc.save();
+  const pages = [0, 0].map(() => ({ src: "a", index: 0, rotate: 0, view: view(300, 300) }));
+  const saved = await buildPdf({ sources: new Map([["a", source]]), primary: "a", pages, forms: { "person.first": "Kim", "person.last": "Gil" }, keepEditable: false });
+  const check = async (bytes) => {
+    const out = await PDFDocument.load(bytes);
+    const byName = Object.fromEntries(out.getForm().getFields().map((field) => [field.getName(), field]));
+    assert.deepEqual(Object.keys(byName).sort(), ["person.first", "person.last"]);
+    assert.equal(byName["person.first"].acroField.getWidgets().length, 2);
+    assert.equal(byName["person.last"].acroField.getWidgets().length, 2);
+    assert.equal(byName["person.first"].getText(), "Kim");
+    assert.equal(byName["person.last"].getText(), "Gil");
+  };
+  await check(saved);
+  await check(await buildPdf({ sources: new Map([["x", saved]]), primary: "x", pages: [0, 1].map((index) => ({ src: "x", index, rotate: 0, view: view(300, 300) })), keepEditable: false }));
+});
+
+test("쪽을 복제해도 링크의 목적지가 저장할 쪽 밖의 개체를 가리키지 않는다", async () => {
+  const doc = await PDFDocument.create();
+  const pages = [0, 1, 2, 3].map(() => doc.addPage([300, 300]));
+  const link = doc.context.obj({ Type: "Annot", Subtype: "Link", Rect: [10, 10, 100, 40], Border: [0, 0, 0], Dest: [pages[3].ref, "Fit"] });
+  pages[0].node.set(PDFName.of("Annots"), doc.context.obj([doc.context.register(link)]));
+  const source = await doc.save();
+  const saved = await buildPdf({ sources: new Map([["a", source]]), primary: "a", pages: [0, 0, 3].map((index) => ({ src: "a", index, rotate: 0, view: view(300, 300) })), keepEditable: false });
+  const out = await PDFDocument.load(saved);
+  const tags = new Set(out.getPages().map((page) => page.ref.tag));
+  let links = 0;
+  for (const page of out.getPages()) {
+    const annots = page.node.Annots();
+    for (let i = 0; annots && i < annots.size(); i += 1) {
+      const dest = out.context.lookup(annots.get(i)).get(PDFName.of("Dest"));
+      links += 1;
+      if (dest) assert.ok(tags.has(out.context.lookup(dest).get(0).tag), "목적지는 저장한 쪽이어야 한다");
+    }
+  }
+  assert.equal(links, 2, "링크 칸 자체는 복제한 쪽에도 남는다");
+});

@@ -17,4 +17,14 @@ const openNotice = ({ encrypted = false, unlocked = false, signed = false } = {}
   return [unlocked ? UNLOCKED : null, signed ? SIGNED : null].filter(Boolean).join(" ") || null;
 };
 
-module.exports = { SIGNED, UNLOCKED, LOCKED, AI_SIGNED, AI_UNLOCKED, openNotice };
+/** 깨진 PDF를 pdf-lib이 읽다 낸 영어 오류인가 (끝이 잘렸거나 쪽 목록이 없는 파일) */
+const isParseError = (message) => /Failed to parse PDF|Invalid object ref|Unexpected end|Expected instance of|reading 'Pages'|Cannot read properties of undefined \(reading|PDFInvalidObject|No PDF header|Trailer|xref/i.test(String(message || ""));
+/** 저장·인쇄에서 난 오류 글을 쉬운 말로: 깨진 PDF 오류는 해요체 문구로, 한글이 든 글은 그대로, 영어뿐인 글은 고정 문구로 */
+const PARSE_ERROR = "이 PDF가 일부 깨져 있어서 저장할 수 없어요. 다른 PDF 프로그램에서 열어 '다른 이름으로 저장'한 파일로 다시 시도해 주세요.";
+const friendlyError = (message, fallback = "알 수 없는 문제가 생겼어요.") => {
+  const text = String(message || "");
+  if (isParseError(text)) return PARSE_ERROR;
+  return /[가-힣]/.test(text) ? text : fallback;
+};
+
+module.exports = { isParseError, friendlyError, PARSE_ERROR, SIGNED, UNLOCKED, LOCKED, AI_SIGNED, AI_UNLOCKED, openNotice };

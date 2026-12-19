@@ -49,7 +49,8 @@ const { labelsOverCovers, redactRects, redactTextItems } = require("../renderer/
 const { auditSaved } = require("./redactAudit.cjs");
 const { loadPdf, SAVE_OPTIONS } = require("./pdfLib.cjs");
 const { utf8Bytes } = require("./bytes.cjs");
-const { fillFields } = require("./forms.cjs");
+const { fillFields, registerCopiedWidgets } = require("./forms.cjs");
+const { dropOrphans, dropStrayLinks, snapshotPages } = require("./orphans.cjs");
 
 const MARKER = "WenotePDF";
 const MARKER_VERSION = 1;
@@ -140,10 +141,11 @@ const pruneUnreachable = (doc, keepPages) => {
  * @param {string} [input.title]  새로 만드는 PDF의 제목
  * @param {Record<string, string|boolean|string[]>} [input.forms]  처음 연 PDF의 양식 칸에 넣을 값 (칸 이름 → 값, forms.cjs)
  * @param {(report: object) => void} [input.onForms]  양식 칸을 채운 결과 (넣은 칸, 못 넣은 까닭)
+ * @param {(chars: string[]) => void} [input.onUnsupported]  글꼴에 없어 그리지 못하고 뺀 글자 (이모지 등)
  * @param {string} [input.formFont]  양식 칸의 한글 등을 그릴 앱 글꼴 (fonts.cjs FONTS 키, 기본 noto)
  * @returns {Promise<Uint8Array>}
  */
-const buildPdf = async ({ sources, primary = null, pages, images = {}, keepEditable = true, title = "", forms = null, onForms = null, formFont = "noto", redactedText = [], onRedaction = null, auditText = null }) => {
+const buildPdf = async ({ sources, primary = null, pages, images = {}, keepEditable = true, title = "", forms = null, onForms = null, formFont = "noto", redactedText = [], onRedaction = null, auditText = null, onUnsupported = null }) => {
   if (!pages.length) throw new Error("저장할 쪽이 없어요.");
   const loaded = new Map();
   const load = async (id) => {
@@ -154,12 +156,14 @@ const buildPdf = async ({ sources, primary = null, pages, images = {}, keepEdita
     }
     return loaded.get(id);
   };
-  const base = primary && sources.has(primary);
+  // 처음 연 PDF의 쪽을 하나도 쓰지 않으면 그 문서(제목·저자·양식)를 바탕으로 삼지 않고 새 PDF로 만든다 (웹판과 같은 규칙)
+  const base = !!primary && sources.has(primary) && pages.some((entry) => entry.src === primary);
   const doc = base ? await load(primary) : await PDFDocument.create({ updateMetadata: false });
   doc.registerFontkit(fontkit);
 
   // 1. 쪽 모으기: 처음 연 PDF의 쪽은 처음 쓰일 때 그대로, 다시 쓰이면(복제) 복사본, 다른 PDF의 쪽은 복사한다
   const originals = base ? doc.getPages() : [];
+  const before = base ? snapshotPages(originals) : null;
   const used = new Set();
   const plan = pages.map((entry) => {
     if (entry.src == null) return { entry, page: null };
@@ -181,6 +185,11 @@ const buildPdf = async ({ sources, primary = null, pages, images = {}, keepEdita
     const copied = await doc.copyPages(from, group.map((item) => item.entry.index));
     group.forEach((item, i) => (item.page = copied[i]));
   }
+  // 복사한 쪽의 양식 칸 조각을 /AcroForm /Fields에 등록한다 (복제한 쪽의 칸이 같은 이름의 한 칸으로 묶이게)
+  const copiedPages = plan.filter((item) => item.copy && item.page).map((item) => item.page);
+  // 처음 열어 base로 쓴 PDF에서 복제한 쪽만 먼저 있던 칸과 같은 문서로 본다 (다른 PDF의 같은 이름 칸은 묶지 않는다)
+  const pageOrigins = new Map(plan.filter((item) => item.copy && item.page).map((item) => [item.page, item.entry.src === primary && base ? "base" : `src:${item.entry.src}`]));
+  if (copiedPages.length) registerCopiedWidgets(doc, copiedPages, [...copyGroups.keys()].map((src) => (src === primary && base ? doc : loaded.get(src))).filter(Boolean), pageOrigins);
   for (const item of plan) {
     if (item.page) continue;
     const [x0, y0, x1, y1] = item.entry.view;
@@ -211,8 +220,40 @@ const buildPdf = async ({ sources, primary = null, pages, images = {}, keepEdita
   const fonts = new Map();
   for (const [key, text] of faceText) {
     const unique = [...new Set(text)].join("");
-    fonts.set(key, await doc.embedFont(await subsetFace(key, unique), { subset: false, customName: pdfFontName(key, unique) }));
+    let bytes = await subsetFace(key, unique);
+    // 글꼴에 있는 글자가 하나도 없으면(이모지만 든 글 상자 등) 글자 표(cmap)가 없는 글꼴이 되어 저장이 멈춘다. 공백만 든 글꼴로 바꾸고 글자는 아래에서 걸러 낸다
+    const usable = (() => {
+      try {
+        const probe = fontkit.create(bytes);
+        return [...unique].some((ch) => probe.hasGlyphForCodePoint(ch.codePointAt(0)));
+      } catch {
+        return false;
+      }
+    })();
+    if (!usable) bytes = await subsetFace(key, " ");
+    const font = await doc.embedFont(bytes, { subset: false, customName: pdfFontName(key, usable ? unique : " ") });
+    fonts.set(key, font);
   }
+  // 글꼴에 없는 글자(이모지 등)는 그리지 않고 빼 둔다 (빈 칸으로 저장되지 않게). 저장은 막지 않고 부른 쪽이 알린다
+  const skipped = new Set();
+  const hasGlyph = (font, ch) => {
+    const cp = ch.codePointAt(0);
+    try {
+      return !!font.embedder?.font?.hasGlyphForCodePoint?.(cp);
+    } catch {
+      // 글자가 하나도 없는 부분 글꼴은 글자 표(cmap)가 없어 읽다가 멈춘다 = 그릴 글자가 없다
+      return false;
+    }
+  };
+  const INVISIBLE = /[\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\p{Cc}]/u;
+  const drawable = (font, text) =>
+    [...text]
+      .filter((ch) => {
+        if (hasGlyph(font, ch)) return true;
+        if (!INVISIBLE.test(ch) && !/\s/.test(ch)) skipped.add(ch);
+        return false;
+      })
+      .join("");
 
   // 3. 그림: 같은 그림(도장 등)은 여러 쪽에 찍어도 한 번만 넣는다
   const embedded = new Map();
@@ -314,9 +355,10 @@ const buildPdf = async ({ sources, primary = null, pages, images = {}, keepEdita
         // 자간: 화면(CSS letter-spacing)처럼 글자마다 뒤에 더한다. 이 글 상자의 q…Q 안에서만 쓰인다
         if (item.tracking) ops.push(setCharacterSpacing(item.tracking * item.size));
         for (const line of item.lines || []) {
-          if (!line.text) continue;
+          const lineText = line.text ? drawable(font, line.text) : "";
+          if (!lineText) continue;
           ops.push(
-            ...drawText(font.encodeText(line.text), {
+            ...drawText(font.encodeText(lineText), {
               font: name,
               size: item.size,
               color,
@@ -464,6 +506,11 @@ const buildPdf = async ({ sources, primary = null, pages, images = {}, keepEdita
     onForms?.(report);
   }
 
+  // 지운 쪽을 가리키는 양식 칸·책갈피·링크·이름 목적지를 걷어 낸다 (지운 쪽에 적은 값·제목이 파일에 남지 않게)
+  if (before) dropOrphans(doc, before);
+  // 복제한 쪽의 링크가 쪽 트리 밖의 복사본을 가리키지 않게 한다
+  dropStrayLinks(doc);
+
   // 6. 문서 정보
   doc.setModificationDate(new Date());
   doc.setProducer("wepdf");
@@ -472,6 +519,8 @@ const buildPdf = async ({ sources, primary = null, pages, images = {}, keepEdita
     doc.setCreator("wepdf");
     if (title) doc.setTitle(title);
   }
+
+  if (skipped.size) onUnsupported?.([...skipped]);
 
   await doc.flush();
   pruneUnreachable(doc, doc.getPages());
